@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v16'; // Versión bumpeada para limpiar caché con código MSAL antiguo // Subimos versión
+const CACHE_NAME = 'aidanai-v18'; // Versión bumpeada para limpiar caché con código MSAL antiguo // Subimos versión
 const CACHE_URLS = [
     './', 
     './index.html', 
@@ -36,7 +36,7 @@ self.addEventListener('activate', e => {
 
 // 3. INTERCEPTOR DE RED (Fetch) - MODO VELOCIDAD EXTREMA
 self.addEventListener('fetch', e => {
-    const url = e.request.url;
+    if (e.request.method !== 'GET') { return; } const url = e.request.url;
     
     // 🛑 REGLA 1: Llamadas a la nube NUNCA se cachean (Microsoft y Graph)
     if (
@@ -64,7 +64,7 @@ self.addEventListener('fetch', e => {
                 return networkResponse;
             }).catch(() => {
                 // Si falla la red y no hay caché, devolver respuesta offline
-                return new Response('Sin conexión', { 
+                if (e.request.mode === 'navigate') { return caches.match('./index.html').then(function (r) { return r || new Response('Sin conexión', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }); }); } return new Response('Sin conexión', { 
                     status: 503, 
                     headers: { 'Content-Type': 'text/plain; charset=utf-8' }
                 });
