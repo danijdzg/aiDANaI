@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v18'; // Versión bumpeada para limpiar caché con código MSAL antiguo // Subimos versión
+const CACHE_NAME = 'aidanai-v19'; // Versión bumpeada para limpiar caché con código MSAL antiguo // Subimos versión
 const CACHE_URLS = [
     './', 
     './index.html', 
@@ -43,8 +43,6 @@ self.addEventListener('fetch', e => {
         url.includes('graph.microsoft.com') || 
         url.includes('login.microsoftonline.com') || 
         url.includes('login.live.com') || 
-        url.includes('msauth') || 
-        url.includes('alcdn.msauth.net') ||  // MSAL library auth calls
         url.includes('login.microsoft.com') ||
         url.includes('api.binance.com') ||   // API de precios en tiempo real
         url.includes('api.coingecko.com') || // API de precios crypto
