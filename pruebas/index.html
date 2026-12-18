@@ -12,7 +12,6 @@
     <link rel="manifest" href="manifest.json"> <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjIyIiBmaWxsPSIjMGEwYTBhIi8+PHRleHQgeD0iNTAiIHk9Ijc1IiBmb250LWZhbWlseT0iQXJpYWwsc2Fucy1zZXJpZiIgZm9udC1zaXplPSI3MiIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iIzAwYjhmZiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+4oKsPC90ZXh0Pjwvc3ZnPg==">
     <title>aiDANaI-Ctas</title>
-    <meta name="aidanai-save-engine" content="v3-hybrid-durable">
     <meta name="robots" content="noindex, nofollow">
     <meta name="format-detection" content="telephone=no">
     <meta name="referrer" content="no-referrer">
@@ -87,7 +86,7 @@
         };
     })();
     // Helper compartido: recomprime un ZIP/XLSX STORE usando CompressionStream('deflate-raw') nativo.
-    // ~3x más pequeño que SheetJS compression:true y ~9x más pequeño que sin comprimir, en paralelo y off-main-thread.
+    // ~3x más pequeño que SheetJS compression:true y ~9x más pequeño que sin comprimir, en solo ~15ms.
     const _repackZipSource = `
         const _crcTable = (() => {
             const t = new Uint32Array(256);
@@ -137,7 +136,7 @@
             while (off + 30 <= src.length && _rd32(src, off) === 0x04034B50) {
                 const flags = _rd16(src, off + 6);
                 const method = _rd16(src, off + 8);
-                // Si alguna entrada usa data descriptor (bit 3) o ya está comprimida, devolvemos original intacto.
+                // Si alguna entrada usa data descriptor (bit 3) o ya no es STORE, devolvemos original intacto.
                 if ((flags & 0x08) !== 0 || method !== 0) return arrayBuffer;
                 const modTime = _rd16(src, off + 10);
                 const modDate = _rd16(src, off + 12);
@@ -155,6 +154,7 @@
             }
             if (entries.length === 0) return arrayBuffer;
 
+            // Comprimimos todas las entradas en paralelo con zlib nativo del navegador
             const processed = await Promise.all(entries.map(async (e) => {
                 const crc = _crc32(e.raw);
                 if (e.raw.length > 64) {
@@ -163,7 +163,7 @@
                         if (deflated.length < e.raw.length) {
                             return { nameBytes: e.nameBytes, modTime: e.modTime, modDate: e.modDate, crc, method: 8, uncompSize: e.raw.length, data: deflated };
                         }
-                    } catch (_) { /* si falla deflate en una entrada, se guarda STORE */ }
+                    } catch (_) { /* si falla deflate en una entrada, se guarda sin comprimir */ }
                 }
                 return { nameBytes: e.nameBytes, modTime: e.modTime, modDate: e.modDate, crc, method: 0, uncompSize: e.raw.length, data: e.raw };
             }));
@@ -229,13 +229,13 @@
             _wr16(out, coff + 20, 0);
             return out.buffer;
         }
-        function _buildWorkbookFromSheets(XLSXLib, sheets) {
+        function _buildWorkbookFromPayload(XLSXLib, payload) {
             const wb = XLSXLib.utils.book_new();
-            const list = Array.isArray(sheets) ? sheets : [];
-            for (let s = 0; s < list.length; s++) {
-                const sh = list[s];
-                const aoa = sh.aoa || sh.rows || [];
-                const ws = XLSXLib.utils.aoa_to_sheet(aoa, { dateNF: sh.dateFmt || 'dd/mm/yyyy' });
+            const sheets = payload && payload.sheets ? payload.sheets : [];
+            for (let s = 0; s < sheets.length; s++) {
+                const sh = sheets[s];
+                const aoa = sh.aoa || [];
+                const ws = XLSXLib.utils.aoa_to_sheet(aoa);
                 if (sh.dateCols && sh.dateCols.length > 0 && aoa.length > 1) {
                     const fmt = sh.dateFmt || 'dd/mm/yyyy';
                     const colLetters = sh.dateCols.map(c => XLSXLib.utils.encode_col(c));
@@ -253,49 +253,27 @@
         }
     `;
 
-    // Compilación VERDADERAMENTE perezosa: solo se compila si el Web Worker falla o no existe.
+    // Compilación perezosa del fallback en hilo principal solo si el Worker no existe.
     window._xlsxBuildAndPackMain = (function() {
-        let _api = null;
-        function _ensure() {
-            if (!_api) {
-                const fn = new Function(_repackZipSource + '; return { _repackXlsxNative, _buildWorkbookFromSheets };');
-                _api = fn();
-            }
-            return _api;
-        }
+        const fn = new Function(_repackZipSource + '; return { _repackXlsxNative, _buildWorkbookFromPayload };');
+        const api = fn();
         return {
-            buildWorkbook: (sheets) => _ensure()._buildWorkbookFromSheets(XLSX, Array.isArray(sheets) ? sheets : (sheets && sheets.sheets) || []),
-            repack: (buf) => _ensure()._repackXlsxNative(buf),
-            async writeSheets(sheets) {
-                const api = _ensure();
-                const list = Array.isArray(sheets) ? sheets : (sheets && sheets.sheets) || [];
-                const wb = api._buildWorkbookFromSheets(XLSX, list);
-                const useNative = typeof CompressionStream !== 'undefined';
-                const raw = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: !useNative });
+            buildWorkbook: (payload) => api._buildWorkbookFromPayload(XLSX, payload),
+            repack: (buf) => api._repackXlsxNative(buf),
+            async writePayload(payload) {
+                const wb = api._buildWorkbookFromPayload(XLSX, payload);
+                const raw = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: false });
                 const ab = raw instanceof ArrayBuffer ? raw : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-                if (!useNative) return ab;
                 try { return await api._repackXlsxNative(ab); }
-                catch (_) {
-                    return XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
-                }
+                catch (_) { return ab; }
             }
         };
     })();
 
     window.AppXlsxWorker = (function() {
         let worker = null;
-        let blobUrl = null;
         let workerBroken = false;
-        let blobRevoked = false;
         const pending = new Map();
-
-        function _revokeBlob() {
-            if (blobUrl && !blobRevoked) {
-                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-                blobRevoked = true;
-            }
-        }
-
         function _failAll(err) {
             for (const [id, entry] of pending.entries()) {
                 clearTimeout(entry.timer);
@@ -303,7 +281,6 @@
                 pending.delete(id);
             }
         }
-
         function getWorker() {
             if (workerBroken) return null;
             if (worker) return worker;
@@ -313,63 +290,48 @@
                     let xlsxReady = false;
                     ${_repackZipSource}
                     self.onmessage = async (event) => {
-                        const { id, type, buffer, sheets, payload, url, compress } = event.data || {};
+                        const { id, type, buffer, payload, url, compress } = event.data || {};
                         try {
                             if (!xlsxReady) { importScripts(url); xlsxReady = true; }
                             if (type === 'read') {
                                 const wb = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: true });
-                                self.postMessage({ id, type, ok: true, wb });
+                                self.postMessage({ id, ok: true, wb });
                             } else if (type === 'write') {
-                                const list = Array.isArray(sheets) ? sheets : ((payload && payload.sheets) || []);
-                                const wb = _buildWorkbookFromSheets(XLSX, list);
-                                const useNative = compress !== false && typeof CompressionStream !== 'undefined';
-                                const raw = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: compress !== false && !useNative });
+                                const wb = _buildWorkbookFromPayload(XLSX, payload);
+                                const raw = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: false });
                                 let outBuf = raw instanceof ArrayBuffer ? raw : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-                                if (useNative) {
-                                    try { outBuf = await _repackXlsxNative(outBuf); }
-                                    catch (_) {
-                                        const fallbackRaw = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
-                                        outBuf = fallbackRaw instanceof ArrayBuffer ? fallbackRaw : fallbackRaw.buffer.slice(fallbackRaw.byteOffset, fallbackRaw.byteOffset + fallbackRaw.byteLength);
-                                    }
+                                if (compress !== false && typeof CompressionStream !== 'undefined') {
+                                    try { outBuf = await _repackXlsxNative(outBuf); } catch (_) { /* fallback sin comprimir */ }
                                 }
-                                self.postMessage({ id, type, ok: true, buffer: outBuf }, [outBuf]);
-                            } else {
-                                throw new Error('Tipo de tarea XLSX no soportado: ' + type);
+                                self.postMessage({ id, ok: true, buffer: outBuf }, [outBuf]);
                             }
                         } catch (error) {
-                            self.postMessage({ id, type, ok: false, error: error && error.message ? error.message : String(error) });
+                            self.postMessage({ id, ok: false, error: error && error.message ? error.message : String(error) });
                         }
                     };
                 `;
-                blobUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+                const blobUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
                 worker = new Worker(blobUrl);
                 worker.onmessage = (event) => {
-                    _revokeBlob();
                     const data = event.data || {};
                     const entry = pending.get(data.id);
                     if (!entry) return;
                     clearTimeout(entry.timer);
                     pending.delete(data.id);
-                    if (data.ok) {
-                        entry.resolve(data.type === 'write' ? data.buffer : (data.buffer !== undefined ? data.buffer : data.wb));
-                    } else {
-                        entry.reject(new Error(data.error || 'Error procesando Excel'));
-                    }
+                    if (data.ok) entry.resolve(data.type === 'write' ? data.buffer : (data.buffer !== undefined ? data.buffer : data.wb));
+                    else entry.reject(new Error(data.error || 'Error procesando Excel'));
                 };
                 worker.onerror = (ev) => {
-                    _revokeBlob();
                     workerBroken = true;
                     worker = null;
                     _failAll(new Error((ev && ev.message) || 'Fallo en Web Worker de Excel'));
                 };
                 return worker;
             } catch (_) {
-                _revokeBlob();
                 workerBroken = true;
                 return null;
             }
         }
-
         function _send(msg, transferList, timeoutMs) {
             const w = getWorker();
             if (!w) return Promise.resolve(null);
@@ -378,9 +340,9 @@
                 const timer = setTimeout(() => {
                     if (pending.has(id)) {
                         pending.delete(id);
-                        reject(new Error('Tiempo agotado en Worker Excel (' + msg.type + ')'));
+                        reject(new Error('Tiempo agotado en Worker Excel'));
                     }
-                }, timeoutMs || 35000);
+                }, timeoutMs || 25000);
                 pending.set(id, { resolve, reject, timer });
                 try {
                     w.postMessage(Object.assign({ id, url: window.AppAssets.url('xlsx') }, msg), transferList || []);
@@ -391,24 +353,13 @@
                 }
             });
         }
-
-        return {
-            read: (buffer) => _send({ type: 'read', buffer }, [buffer], 35000),
-            write: (sheetsOrPayload, compress = true) => {
-                const sheets = Array.isArray(sheetsOrPayload)
-                    ? sheetsOrPayload
-                    : ((sheetsOrPayload && sheetsOrPayload.sheets) || []);
-                return _send({ type: 'write', sheets, compress }, [], 35000);
-            },
-            dispose: () => {
-                if (worker) {
-                    try { worker.terminate(); } catch (_) {}
-                    worker = null;
-                }
-                _revokeBlob();
-                _failAll(new Error('Worker Excel detenido'));
-            }
-        };
+        function read(buffer) {
+            return _send({ type: 'read', buffer }, [buffer], 25000);
+        }
+        function write(payload, compress = true) {
+            return _send({ type: 'write', payload, compress }, [], 25000);
+        }
+        return { read, write };
     })();
     window.ensureEChartsReady = function(retry) {
         if (window.echarts) return true;
@@ -3106,146 +3057,29 @@ window.sumarDinero = function(a, b) {
 };
 // --- HERRAMIENTA DE FUSIÓN DE DATOS (NUBE + MÓVIL) ---
 // NUEVO: SMART MERGE (Fusión Inteligente Fintech)
-// --- REGISTRO DE BORRADOS (TOMBSTONES) PARA EVITAR RESURRECCIONES EN CONFLICTOS 412 ---
-window.Tombstones = (function() {
-    const STORAGE_KEY = 'aidanai_tombstones_v1';
-    const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 días
-    const MAX_PER_BUCKET = 500;
-    const BUCKETS = ['mov', 'fijos', 'cartera'];
-
-    function _empty() { return { mov: {}, fijos: {}, cartera: {} }; }
-
-    function _pruneBucket(bucket, now) {
-        if (!bucket || typeof bucket !== 'object') return {};
-        const entries = Object.entries(bucket)
-            .map(([k, v]) => [String(k), Number(v) || 0])
-            .filter(([, ts]) => ts > 0 && (now - ts) <= MAX_AGE_MS)
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, MAX_PER_BUCKET);
-        const out = {};
-        for (let i = 0; i < entries.length; i++) out[entries[i][0]] = entries[i][1];
-        return out;
-    }
-
-    function _normalize(raw) {
-        const now = Date.now();
-        const out = _empty();
-        if (!raw || typeof raw !== 'object') return out;
-        for (let i = 0; i < BUCKETS.length; i++) {
-            const b = BUCKETS[i];
-            out[b] = _pruneBucket(raw[b], now);
-        }
-        return out;
-    }
-
-    let _state = _empty();
-    try {
-        if (typeof localStorage !== 'undefined') {
-            _state = _normalize(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'));
-        }
-    } catch (_) { _state = _empty(); }
-
-    function _persist() {
-        try {
-            if (typeof localStorage !== 'undefined') {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(_state));
-            }
-        } catch (_) { /* cuota o modo privado */ }
-    }
-
-    function mark(tipo, id, ts) {
-        if (!BUCKETS.includes(tipo) || id === undefined || id === null || id === '') return;
-        const key = String(id);
-        _state[tipo][key] = typeof ts === 'number' && ts > 0 ? ts : Date.now();
-        _state[tipo] = _pruneBucket(_state[tipo], Date.now());
-        _persist();
-    }
-
-    function clear(tipo, id) {
-        if (!BUCKETS.includes(tipo) || id === undefined || id === null || id === '') return;
-        const key = String(id);
-        if (Object.prototype.hasOwnProperty.call(_state[tipo], key)) {
-            delete _state[tipo][key];
-            _persist();
-        }
-    }
-
-    function has(tipo, id, custom) {
-        const src = custom || _state;
-        if (!src || !src[tipo] || id === undefined || id === null || id === '') return false;
-        return Object.prototype.hasOwnProperty.call(src[tipo], String(id));
-    }
-
-    function merge(other) {
-        const merged = _empty();
-        const now = Date.now();
-        for (let i = 0; i < BUCKETS.length; i++) {
-            const b = BUCKETS[i];
-            const acc = Object.assign({}, _state[b]);
-            if (other && other[b] && typeof other[b] === 'object') {
-                const entries = Object.entries(other[b]);
-                for (let j = 0; j < entries.length; j++) {
-                    const k = String(entries[j][0]);
-                    const ts = Number(entries[j][1]) || 0;
-                    if (ts > 0 && (!acc[k] || ts > acc[k])) acc[k] = ts;
-                }
-            }
-            merged[b] = _pruneBucket(acc, now);
-        }
-        _state = merged;
-        _persist();
-        return toJSON();
-    }
-
-    function toJSON() {
-        return {
-            mov: Object.assign({}, _state.mov),
-            fijos: Object.assign({}, _state.fijos),
-            cartera: Object.assign({}, _state.cartera)
-        };
-    }
-
-    function reset() {
-        _state = _empty();
-        _persist();
-    }
-
-    return { mark, clear, has, merge, toJSON, reset };
-})();
-
-window.fusionarMovimientos = function(movimientosNube, movimientosLocales, tombstones) {
-    const tmb = tombstones && tombstones.mov
-        ? tombstones.mov
-        : (window.Tombstones ? window.Tombstones.toJSON().mov : {});
-    const nube = Array.isArray(movimientosNube) ? movimientosNube : [];
-    const local = Array.isArray(movimientosLocales) ? movimientosLocales : [];
-    const localIds = new Set();
-    for (let i = 0; i < local.length; i++) {
-        const idL = local[i] && (local[i].Id || local[i].id);
-        if (idL !== undefined && idL !== null && idL !== '') localIds.add(String(idL));
-    }
+window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
+    if (!movimientosNube || movimientosNube.length === 0) return movimientosLocales || [];
+    if (!movimientosLocales || movimientosLocales.length === 0) return movimientosNube;
+    // 1. Usamos un Map (diccionario) para garantizar unicidad y facilitar la sobrescritura
     const mapaFusionado = new Map();
-    // 1. Base remota: omitimos los IDs borrados localmente (tombstones)
-    for (let i = 0; i < nube.length; i++) {
-        const mov = nube[i];
-        const idNube = mov && (mov.Id || mov.id);
-        if (!idNube) continue;
-        const key = String(idNube);
-        if (Object.prototype.hasOwnProperty.call(tmb, key) && !localIds.has(key)) continue;
-        mapaFusionado.set(key, mov);
-    }
-    // 2. Local prevalece por ID (ediciones o movimientos nuevos)
-    for (let i = 0; i < local.length; i++) {
-        const movLocal = local[i];
-        const idLocal = movLocal && (movLocal.Id || movLocal.id);
-        if (!idLocal) continue;
-        mapaFusionado.set(String(idLocal), movLocal);
-    }
+    // 2. Cargamos la "verdad de la nube" como base
+    movimientosNube.forEach(function(mov) {
+        const idNube = mov.Id || mov.id;
+        if (idNube) mapaFusionado.set(idNube, mov);
+    });
+    // 3. 🟢 SMART MERGE: Aplicamos los datos locales por encima
+    // Si el ID ya existe (ej. una edición tuya), Map.set() machaca el antiguo con tu versión fresca.
+    // Si es un ID nuevo (un gasto recién creado), simplemente lo añade al final.
+    movimientosLocales.forEach(function(movLocal) {
+        const idLocal = movLocal.Id || movLocal.id;
+        if (idLocal) {
+            mapaFusionado.set(idLocal, movLocal);
+        }
+    });
+    // 4. Convertir a Array y ordenar por fecha (de más antiguo a más nuevo)
     const listaFusionada = Array.from(mapaFusionado.values());
     listaFusionada.sort(function(a, b) {
-        const ta = a.ts || new Date(a.Fecha || a.fecha).getTime() || 0;
-        const tb = b.ts || new Date(b.Fecha || b.fecha).getTime() || 0;
-        return tb - ta;
+        return new Date(a.Fecha || a.fecha) - new Date(b.Fecha || b.fecha);
     });
     return listaFusionada;
 };
@@ -3647,7 +3481,7 @@ async function encriptar(objeto, password) {
         blob.set(salt, 0);
         blob.set(iv, SALT_LEN);
         blob.set(new Uint8Array(cifrado), SALT_LEN + IV_LEN);
-        // Codificación Base64 directa por bloques (mucho más rápida y con menos memoria que FileReader + Blob)
+        // Codificación Base64 directa por bloques (mucho más rápida que FileReader + Blob)
         const CHUNK = 0x8000;
         const parts = [];
         for (let i = 0; i < blob.length; i += CHUNK) {
@@ -3688,6 +3522,8 @@ async function desencriptar(b64, password) {
         throw err; // re-lanzamos: contrato preservado
     }
 }
+// Caché cifrado local en segundo plano (NO bloquea nunca el guardado en OneDrive).
+// Fusiona múltiples guardados seguidos y cifra solo la última instantánea.
 let _cacheTimer = null;
 let _pendingCacheJob = null;
 let _cacheRunning = false;
@@ -3698,11 +3534,9 @@ async function _ejecutarCacheDiferido() {
         while (_pendingCacheJob) {
             const job = _pendingCacheJob;
             _pendingCacheJob = null;
-            if (typeof job.isValid === 'function' && !job.isValid()) continue;
             try {
                 const datosEncriptados = await encriptar(job.paquete, job.pin);
-                if (typeof job.isValid === 'function' && !job.isValid()) continue;
-                try { localStorage.setItem('DATA_ENCRIPTADA', datosEncriptados); } catch (_) { /* cuota excedida */ }
+                try { localStorage.setItem('DATA_ENCRIPTADA', datosEncriptados); } catch (lsErr) { /* cuota excedida */ }
             } catch (e) {
                 if (window.AppLog) window.AppLog.warn('CryptoSystem.cacheDiferido', e);
             }
@@ -3711,14 +3545,14 @@ async function _ejecutarCacheDiferido() {
         _cacheRunning = false;
     }
 }
-function guardarCacheDiferido(paquete, pin, isValid) {
+function guardarCacheDiferido(paquete, pin) {
     if (!pin || !paquete) return;
-    _pendingCacheJob = { paquete, pin, isValid };
+    _pendingCacheJob = { paquete, pin };
     if (_cacheTimer) clearTimeout(_cacheTimer);
     const schedule = window.requestIdleCallback || function(cb) { return setTimeout(cb, 250); };
     _cacheTimer = setTimeout(() => {
         _cacheTimer = null;
-        schedule(() => { _ejecutarCacheDiferido(); }, { timeout: 5000 });
+        schedule(() => { _ejecutarCacheDiferido(); });
     }, 300);
 }
 return { encriptar, desencriptar, guardarCacheDiferido };
@@ -4055,7 +3889,6 @@ modoTransaccion: '',              // 'ingreso'|'gasto'|'traspaso' (espejo de mod
 // Novedad: Comprobamos si hay movimientos pendientes en la recámara
 hayPendientes: function() {
 try {
-if (typeof window.hayGuardadoPendiente === 'function' && window.hayGuardadoPendiente()) return true;
 const sala = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
 return sala.length > 0;
 } catch(e) { return false; }
@@ -4100,7 +3933,7 @@ this.actualizarSemaforo(conectado ? 'verde' : 'rojo');
 };
 // 🛡️ PROTECCIÓN ACTIVA CONTRA CIERRES ACCIDENTALES
 window.addEventListener('beforeunload', function (e) {
-if (window.__aidanaiGuardadoSinPersistir || (window.AppState && (window.AppState.isSaving || window.AppState.hayPendientes()))) {
+if (window.AppState.isSaving || window.AppState.hayPendientes()) {
 const msg = "¡Espera! Se están guardando datos en la nube. Si sales ahora, los cambios quedarán en tu dispositivo hasta que vuelvas a abrir.";
 e.preventDefault();
 e.returnValue = msg;
@@ -4126,375 +3959,271 @@ document.head.appendChild(style);
 // ==========================================
 // MOTOR ONEDRIVE "RAYOS X" (API VALUE READ)
 // ==========================================
-// === INICIO ONEDRIVE V3 (HÍBRIDO BLINDADO) ===
 class OneDriveManager {
-    constructor() {
-        this.fileId = localStorage.getItem("aidanai_file_id");
-        this.backupFolderId = localStorage.getItem("aidanai_backup_folder_id");
-        this.lastETag = localStorage.getItem("aidanai_file_etag");
-        this.msalInstance = null;
-        this._msalReady = null;
-        this._tokenCache = null;      // { token, expiresAt }
-        this._tokenPromise = null;    // deduplica peticiones simultáneas
-        this._fileIdPromise = null;   // deduplica localización simultánea
-        this._scopes = ["Files.ReadWrite", "User.Read"];
-    }
-    _setETag(etag) {
-        this.lastETag = etag || null;
-        try {
-            if (this.lastETag) localStorage.setItem("aidanai_file_etag", this.lastETag);
-            else localStorage.removeItem("aidanai_file_etag");
-        } catch (e) { /* almacenamiento no disponible */ }
-    }
-    _clearToken() { this._tokenCache = null; }
-    _clearTokenCache() { this._clearToken(); }
-    _storeToken(response) {
-        if (!response || !response.accessToken) return null;
-        const rawExp = response.expiresOn instanceof Date
-            ? response.expiresOn.getTime()
-            : (response.expiresOn ? new Date(response.expiresOn).getTime() : (Date.now() + 50 * 60 * 1000));
-        const expiresAt = isNaN(rawExp) ? (Date.now() + 50 * 60 * 1000) : rawExp;
-        this._tokenCache = { token: response.accessToken, expiresAt };
-        return response.accessToken;
-    }
-    _error(status, message, retryAfter) {
-        const err = new Error(message);
-        err.status = status || 0;
-        err.code = status === 412 ? 'CONFLICT_412' : ('HTTP_' + (status || 0));
-        err.retryable = status === 429 || status === 408 || status >= 500 || status === 0;
-        if (retryAfter) err.retryAfterMs = retryAfter;
-        return err;
-    }
-    _retryAfterMs(response) {
-        try {
-            const v = response.headers.get('Retry-After');
-            if (!v) return 0;
-            const secs = Number(v);
-            if (!isNaN(secs)) return Math.min(Math.max(secs * 1000, 0), 60000);
-            const when = Date.parse(v);
-            return isNaN(when) ? 0 : Math.min(Math.max(when - Date.now(), 0), 60000);
-        } catch (e) { return 0; }
-    }
-    async _inicializarMsal() {
-        if (this.msalInstance) return this.msalInstance;
-        if (!window.AppAssets) throw new Error("Cargador de activos no disponible.");
-        await window.AppAssets.msal();
-        this.msalInstance = new msal.PublicClientApplication(msalConfig);
-        if (this.msalInstance.initialize) await this.msalInstance.initialize();
-        return this.msalInstance;
-    }
-    async _ensureMsalReady() {
-        if (!this._msalReady) this._msalReady = this._inicializarMsal();
-        return this._msalReady;
-    }
-    // Token cacheado en memoria hasta 2 min antes de caducar. Sin popup automático
-    // en segundo plano para no bloquear guardados automáticos ni disparar bloqueadores.
-    async getToken(interactive = false, forceRefresh = false) {
-        if (!forceRefresh && this._tokenCache && this._tokenCache.expiresAt - Date.now() > 120000) {
-            return this._tokenCache.token;
-        }
-        if (!forceRefresh && this._tokenPromise) return this._tokenPromise;
-        this._tokenPromise = (async () => {
-            await this._ensureMsalReady();
-            const cuentas = this.msalInstance.getAllAccounts();
-            if (cuentas.length === 0) {
-                throw new Error("No hay ninguna sesión iniciada en OneDrive. interaction_required");
-            }
-            const request = { scopes: this._scopes, account: cuentas[0], forceRefresh: !!forceRefresh };
-            try {
-                const response = await this.msalInstance.acquireTokenSilent(request);
-                return this._storeToken(response);
-            } catch (error) {
-                this._clearToken();
-                if (!interactive) {
-                    throw new Error("Sesión caducada de Microsoft. Pulsa el botón de nube para volver a entrar. interaction_required");
-                }
-                const response = await this.msalInstance.acquireTokenPopup({
-                    scopes: this._scopes,
-                    account: cuentas[0]
-                });
-                return this._storeToken(response);
-            }
-        })();
-        try { return await this._tokenPromise; }
-        finally { this._tokenPromise = null; }
-    }
-    async login() {
+constructor() {
+this.fileId = localStorage.getItem("aidanai_file_id");
+this.backupFolderId = localStorage.getItem("aidanai_backup_folder_id");
+this.lastETag = null;
+this.msalInstance = null;
+this._msalReady = null;
+this._cachedToken = null;
+this._tokenExpiresAt = 0;
+this._tokenPromise = null;
+}
+async _inicializarMsal() {
+if (this.msalInstance) return this.msalInstance;
+await window.AppAssets.msal();
+this.msalInstance = new msal.PublicClientApplication(MSAL_CONFIG);
+return this.msalInstance;
+}
+async _ensureMsalReady() {
+if (!this._msalReady) this._msalReady = this._inicializarMsal();
+return this._msalReady;
+}
+_clearTokenCache() {
+this._cachedToken = null;
+this._tokenExpiresAt = 0;
+}
+_storeToken(response) {
+if (!response || !response.accessToken) return null;
+this._cachedToken = response.accessToken;
+const expMs = response.expiresOn instanceof Date
+    ? response.expiresOn.getTime()
+    : (typeof response.expiresOn === 'number' ? response.expiresOn : (Date.now() + 45 * 60 * 1000));
+// Margen de seguridad de 2 minutos antes de caducar
+this._tokenExpiresAt = expMs - 120000;
+return this._cachedToken;
+}
+// ==========================================
+// 🛡️ OBTENER TOKEN (CON CACHÉ EN MEMORIA + DEDUPLICACIÓN)
+// ==========================================
+async getToken(forceRefresh = false) {
+if (!forceRefresh && this._cachedToken && Date.now() < this._tokenExpiresAt) {
+    return this._cachedToken;
+}
+if (!forceRefresh && this._tokenPromise) {
+    return this._tokenPromise;
+}
+this._tokenPromise = (async () => {
+    try {
         await this._ensureMsalReady();
-        try {
-            await this.msalInstance.handleRedirectPromise().catch(() => {});
-            const resp = await this.msalInstance.loginPopup({
-                scopes: this._scopes,
-                prompt: "select_account"
-            });
-            return this._storeToken(resp);
-        } catch (e) {
-            if (e.message && e.message.includes("popup")) alert("Permite las ventanas emergentes.");
-            throw e;
+        const cuentas = this.msalInstance.getAllAccounts();
+        if (cuentas.length === 0) {
+            throw new Error("No hay ninguna sesión iniciada en OneDrive.");
         }
-    }
-    async getFileId() {
-        if (this.fileId) return this.fileId;
-        const cached = localStorage.getItem("aidanai_file_id");
-        if (cached) { this.fileId = cached; return cached; }
-        if (this._fileIdPromise) return this._fileIdPromise;
-        this._fileIdPromise = (async () => {
-            const token = await this.getToken();
-            const res = await fetch("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx?$select=id,eTag", {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            if (!res.ok) {
-                localStorage.removeItem("aidanai_file_id");
-                this.fileId = null;
-                this._setETag(null);
-                throw this._error(res.status, "❌ No encuentro 'aidanai-ctas.xlsx' en tu OneDrive. Asegúrate de que el archivo existe en la raíz.", this._retryAfterMs(res));
-            }
-            const data = await res.json();
-            this.fileId = data.id;
-            localStorage.setItem("aidanai_file_id", data.id);
-            if (data.eTag) this._setETag(data.eTag);
-            return data.id;
-        })();
-        try { return await this._fileIdPromise; }
-        finally { this._fileIdPromise = null; }
-    }
-    async descargarDatosBinario() {
-        if (window.mostrarEstado) notify("📥 Leyendo nube (Modo Binario)...", "loading");
-        let token = await this.getToken();
-        let id = await this.getFileId();
-        const descargar = (tid, tk) => Promise.all([
-            fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${tid}?$select=eTag`, { headers: { Authorization: `Bearer ${tk}` } }),
-            fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${tid}/content`, { headers: { Authorization: `Bearer ${tk}` } })
-        ]);
-        let [resMeta, resContent] = await descargar(id, token);
-        if (resContent.status === 401) {
-            this._clearToken();
-            token = await this.getToken(false, true);
-            [resMeta, resContent] = await descargar(id, token);
-        }
-        if (resContent.status === 404) {
-            localStorage.removeItem("aidanai_file_id");
-            this.fileId = null;
-            this._setETag(null);
-            id = await this.getFileId();
-            [resMeta, resContent] = await descargar(id, token);
-        }
-        if (resMeta.ok) {
-            const metaJson = await resMeta.json();
-            if (metaJson.eTag) this._setETag(metaJson.eTag);
-        }
-        if (!resContent.ok) {
-            throw this._error(resContent.status, "Error descargando desde OneDrive (HTTP " + resContent.status + ")", this._retryAfterMs(resContent));
-        }
-        const arrayBuffer = await resContent.arrayBuffer();
-        // Cargamos SheetJS en paralelo con la lectura del Worker (ahorra espera secuencial)
-        const xlsxReadyPromise = window.AppAssets ? window.AppAssets.xlsx() : Promise.resolve();
-        let wbWorker = null;
-        if (window.AppXlsxWorker) {
-            try { wbWorker = await window.AppXlsxWorker.read(arrayBuffer.slice(0)); }
-            catch (workerError) { window.AppLog && AppLog.warn('xlsxWorker.read(nube)', workerError); }
-        }
-        await xlsxReadyPromise;
-        if (wbWorker) return wbWorker;
-        return XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
-    }
-    async loadFile() { return await this.descargarDatosBinario(); }
-    async _subidaSimple(id, token, bytes, _retried401 = false) {
-        const headers = {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        const request = {
+            scopes: ["Files.ReadWrite", "User.Read"],
+            account: cuentas[0],
+            forceRefresh: !!forceRefresh
         };
-        if (this.lastETag) headers['If-Match'] = this.lastETag;
-        const controller = new AbortController();
-        const timeoutMs = Math.min(120000, Math.max(30000, Math.ceil(bytes.byteLength / 20)));
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-        let response;
         try {
-            // ?$select=eTag hace que Graph devuelva un JSON mínimo (~80 B) con el nuevo eTag en 1 solo round-trip.
-            response = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content?$select=eTag`, {
-                method: 'PUT', headers, body: bytes, signal: controller.signal
-            });
-        } catch (e) {
-            if (e && e.name === 'AbortError') throw this._error(0, "La subida a OneDrive tardó demasiado y se canceló.");
-            throw this._error(0, "Sin conexión con OneDrive durante la subida.");
-        } finally {
-            clearTimeout(timeoutId);
-        }
-        if (response.status === 401 && !_retried401) {
-            this._clearToken();
-            const nuevoToken = await this.getToken(false, true);
-            return await this._subidaSimple(id, nuevoToken, bytes, true);
-        }
-        if (response.status === 404) {
-            localStorage.removeItem("aidanai_file_id");
-            this.fileId = null;
-            this._setETag(null);
-            throw this._error(404, "Archivo no encontrado en OneDrive.");
-        }
-        if (response.status === 412) {
-            this._setETag(null);
-            throw this._error(412, "⚠️ Conflicto detectado en OneDrive");
-        }
-        if (!response.ok) {
-            throw this._error(response.status, "Error al subir a OneDrive (HTTP " + response.status + ")", this._retryAfterMs(response));
-        }
-        let etag = response.headers.get('eTag') || response.headers.get('ETag');
-        if (response.status !== 204) {
-            try { const j = await response.json(); if (j && j.eTag) etag = j.eTag; } catch (_) { /* cuerpo vacío */ }
-        }
-        if (etag) {
-            this._setETag(etag);
-        } else {
+            const response = await this.msalInstance.acquireTokenSilent(request);
+            return this._storeToken(response);
+        } catch (error) {
             try {
-                const metaRes = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, {
-                    headers: { Authorization: `Bearer ${token}` }
+                const response = await this.msalInstance.acquireTokenPopup({
+                    scopes: request.scopes,
+                    account: request.account
                 });
-                if (metaRes.ok) { const m = await metaRes.json(); if (m.eTag) this._setETag(m.eTag); }
-            } catch (e) { window.AppLog && AppLog.warn('oneDrive._subidaSimple:etag', e); }
+                return this._storeToken(response);
+            } catch (popupError) {
+                this._clearTokenCache();
+                notify("Sesión caducada. Por favor, vuelve a entrar.", "error");
+                throw new Error("Sesión caducada de Microsoft. Debes volver a iniciar sesión.");
+            }
         }
-        return true;
+    } finally {
+        this._tokenPromise = null;
     }
-    // Sesión de subida por fragmentos para archivos grandes (>3,5 MB).
-    async _subidaPorFragmentos(id, token, bytes, _retried401 = false) {
-        if (this.lastETag) {
+})();
+return this._tokenPromise;
+}
+async login() {
+await this._ensureMsalReady();
+try {
+await this.msalInstance.handleRedirectPromise().catch(()=>{});
+const resp = await this.msalInstance.loginPopup({
+scopes: ["User.Read", "Files.ReadWrite.All"],
+prompt: "select_account"
+});
+return this._storeToken(resp);
+} catch (e) {
+if (e.message && e.message.includes("popup")) alert("Permite las ventanas emergentes.");
+throw e;
+}
+}
+// --- 2. LOCALIZADOR ---
+async getFileId() {
+if (!this.msalInstance) await this._ensureMsalReady();
+if (this.fileId) return this.fileId;
+const cached = localStorage.getItem("aidanai_file_id");
+if(cached) { this.fileId = cached; return cached; }
+const token = await this.getToken();
+// Busca aidanai-ctas.xlsx en la raíz
+const res = await fetch("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx", {
+headers: { Authorization: `Bearer ${token}` }
+});
+if (res.ok) {
+const data = await res.json();
+this.fileId = data.id;
+localStorage.setItem("aidanai_file_id", data.id);
+return data.id;
+} else {
+// 🔒 ROBUSTEZ: Si el archivo no existe (404), limpiamos la caché para no quedar
+// atascados con un ID obsoleto (ej: tras borrar y recrear el archivo manualmente).
+localStorage.removeItem("aidanai_file_id");
+this.fileId = null;
+this.lastETag = null;
+throw new Error("❌ No encuentro 'aidanai-ctas.xlsx' en tu OneDrive. Asegúrate de que el archivo existe en la raíz.");
+}
+}
+// --- 3. LECTURA BINARIA (DESCARGA EXACTA DEL ARCHIVO) ---
+async descargarDatosBinario() {
+if(window.mostrarEstado) notify("📥 Leyendo nube (Modo Binario)...", "loading");
+const token = await this.getToken();
+let id = await this.getFileId();
+let [resMeta, resContent] = await Promise.all([
+fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }),
+fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } })
+]);
+// Si el ID cacheado falla, buscamos el archivo nuevo
+if (resContent.status === 404) {
+localStorage.removeItem("aidanai_file_id");
+this.fileId = null;
+id = await this.getFileId();
+const retryRes = await Promise.all([
+fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }),
+fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } })
+]);
+resMeta = retryRes[0];
+resContent = retryRes[1];
+}
+if (resMeta.ok) {
+const metaJson = await resMeta.json();
+this.lastETag = metaJson.eTag || null;
+}
+if (!resContent.ok) throw new Error(`Error descargando desde OneDrive`);
+const arrayBuffer = await resContent.arrayBuffer();
+// Cargamos SheetJS en paralelo con la lectura del Worker (ahorra una espera secuencial)
+const xlsxReadyPromise = window.AppAssets ? window.AppAssets.xlsx() : Promise.resolve();
+let wbWorker = null;
+if (window.AppXlsxWorker) {
+try { wbWorker = await window.AppXlsxWorker.read(arrayBuffer.slice(0)); }
+catch (workerError) { window.AppLog && AppLog.warn('xlsxWorker.read(nube)', workerError); }
+}
+await xlsxReadyPromise;
+if (wbWorker) return wbWorker;
+// CLAVE: cellDates=true obliga a que se lea IGUAL que en el modo local
+return XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+}
+async loadFile() { return await this.descargarDatosBinario(); }
+// --- 4. GUARDADO RÁPIDO CON CONTROL DE VERSIÓN (1 SOLO ROUND-TRIP) ---
+async saveFile(blob, _fileName, _retried401 = false) {
+// Obtenemos token e ID en paralelo si el ID aún no está cacheado
+const [id, token] = await Promise.all([
+    this.fileId ? Promise.resolve(this.fileId) : this.getFileId(),
+    this.getToken(_retried401)
+]);
+const payload = (blob instanceof ArrayBuffer)
+    ? new Uint8Array(blob)
+    : (ArrayBuffer.isView(blob) ? new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength) : blob);
+const byteSize = (payload && (payload.byteLength || payload.size)) || 0;
+const headers = {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+};
+if (this.lastETag) { headers['If-Match'] = this.lastETag; }
+// Timeout adaptativo seguro (mín. 15s para evitar cortes prematuros en móvil 4G)
+const controller = new AbortController();
+const timeoutId = setTimeout(() => controller.abort(), Math.max(15000, Math.ceil(byteSize / 40)));
+try {
+    // ?$select=eTag hace que Graph devuelva un JSON mínimo (~80B) con el nuevo eTag,
+    // evitando el GET extra de metadatos tras cada guardado.
+    const response = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content?$select=eTag`, {
+        method: 'PUT',
+        headers: headers,
+        body: payload,
+        signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (response.status === 401 && !_retried401) {
+        this._clearTokenCache();
+        return await this.saveFile(blob, _fileName, true);
+    }
+    if (response.status === 404) {
+        localStorage.removeItem("aidanai_file_id");
+        this.fileId = null;
+        this.lastETag = null;
+        throw new Error("Archivo no encontrado en OneDrive.");
+    }
+    if (response.status === 412) {
+        this.lastETag = null;
+        throw { code: 'CONFLICT_412', message: "⚠️ Conflicto detectado" };
+    }
+    if (!response.ok) throw new Error("Error al subir (" + response.status + ")");
+    const headerETag = response.headers.get('eTag') || response.headers.get('etag');
+    let bodyETag = null;
+    if (response.status !== 204) {
+        try {
+            const j = await response.json();
+            bodyETag = (j && j.eTag) ? j.eTag : null;
+        } catch (_) { /* respuesta sin JSON */ }
+    }
+    if (bodyETag || headerETag) {
+        this.lastETag = bodyETag || headerETag;
+    } else {
+        // Fallback excepcional si Graph omitió eTag en cabecera y cuerpo
+        try {
             const metaRes = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, {
                 headers: { Authorization: `Bearer ${token}` }
             });
-            if (metaRes.status === 401 && !_retried401) {
-                this._clearToken();
-                const nuevoToken = await this.getToken(false, true);
-                return await this._subidaPorFragmentos(id, nuevoToken, bytes, true);
-            }
-            if (metaRes.status === 404) {
-                localStorage.removeItem("aidanai_file_id");
-                this.fileId = null;
-                this._setETag(null);
-                throw this._error(404, "Archivo no encontrado en OneDrive.");
-            }
-            if (metaRes.ok) {
-                const meta = await metaRes.json();
-                if (meta.eTag && meta.eTag !== this.lastETag) {
-                    this._setETag(null);
-                    throw this._error(412, "⚠️ Conflicto detectado en OneDrive");
-                }
-            }
-        }
-        const sesionRes = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/createUploadSession`, {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "replace" } })
-        });
-        if (sesionRes.status === 401 && !_retried401) {
-            this._clearToken();
-            const nuevoToken = await this.getToken(false, true);
-            return await this._subidaPorFragmentos(id, nuevoToken, bytes, true);
-        }
-        if (sesionRes.status === 404) {
-            localStorage.removeItem("aidanai_file_id");
-            this.fileId = null;
-            this._setETag(null);
-            throw this._error(404, "Archivo no encontrado en OneDrive.");
-        }
-        if (!sesionRes.ok) {
-            throw this._error(sesionRes.status, "No se pudo crear la sesión de subida (HTTP " + sesionRes.status + ")", this._retryAfterMs(sesionRes));
-        }
-        const sesion = await sesionRes.json();
-        const uploadUrl = sesion.uploadUrl;
-        if (!uploadUrl) throw this._error(0, "OneDrive no devolvió URL de subida.");
-        const total = bytes.byteLength;
-        const CHUNK = 327680 * 5; // 1,6 MB (múltiplo de 320 KiB exigido por Graph)
-        let offset = 0;
-        while (offset < total) {
-            const end = Math.min(offset + CHUNK, total);
-            const fragmento = bytes.subarray(offset, end);
-            let respuesta = null;
-            let ultimoError = null;
-            for (let intento = 1; intento <= 3; intento++) {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 90000);
-                try {
-                    // uploadUrl ya viene preautenticada: NO se envía cabecera Authorization.
-                    respuesta = await fetch(uploadUrl, {
-                        method: 'PUT',
-                        headers: {
-                            'Content-Length': String(fragmento.byteLength),
-                            'Content-Range': `bytes ${offset}-${end - 1}/${total}`
-                        },
-                        body: fragmento,
-                        signal: controller.signal
-                    });
-                } catch (e) {
-                    ultimoError = this._error(0, "Sin conexión con OneDrive durante la subida.");
-                    respuesta = null;
-                } finally { clearTimeout(timeoutId); }
-                if (respuesta && (respuesta.status === 200 || respuesta.status === 201 || respuesta.status === 202)) break;
-                if (respuesta) {
-                    ultimoError = this._error(respuesta.status, "Error subiendo fragmento (HTTP " + respuesta.status + ")", this._retryAfterMs(respuesta));
-                    if (!ultimoError.retryable) throw ultimoError;
-                }
-                if (intento < 3) await new Promise(r => setTimeout(r, (ultimoError && ultimoError.retryAfterMs) || intento * 1500));
-            }
-            if (!respuesta || !(respuesta.status === 200 || respuesta.status === 201 || respuesta.status === 202)) {
-                throw ultimoError || this._error(0, "Error subiendo a OneDrive.");
-            }
-            if (respuesta.status === 200 || respuesta.status === 201) {
-                let etag = respuesta.headers.get('eTag') || respuesta.headers.get('ETag');
-                try { const j = await respuesta.json(); if (j && j.eTag) etag = j.eTag; } catch (_) { /* cuerpo vacío */ }
-                if (etag) this._setETag(etag);
-                return true;
-            }
-            let siguiente = end;
-            try {
-                const j = await respuesta.json();
-                const rango = j && j.nextExpectedRanges && j.nextExpectedRanges[0];
-                if (rango) {
-                    const desde = parseInt(String(rango).split('-')[0], 10);
-                    if (!isNaN(desde) && desde > offset) siguiente = desde;
-                }
-            } catch (_) { /* seguimos por el offset calculado */ }
-            offset = siguiente;
-        }
-        return true;
+            if (metaRes.ok) { const m = await metaRes.json(); this.lastETag = m.eTag || null; }
+        } catch (e) { window.AppLog && AppLog.warn('oneDrive.saveFile:etag', e); }
     }
-    async saveFile(blob) {
-        const bytes = (blob instanceof Uint8Array)
-            ? blob
-            : (blob instanceof ArrayBuffer
-                ? new Uint8Array(blob)
-                : (ArrayBuffer.isView(blob)
-                    ? new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength)
-                    : new Uint8Array(blob)));
-        const [id, token] = await Promise.all([this.getFileId(), this.getToken()]);
-        if (bytes.byteLength > 3.5 * 1024 * 1024) return this._subidaPorFragmentos(id, token, bytes);
-        return this._subidaSimple(id, token, bytes);
+} catch (error) {
+    clearTimeout(timeoutId);
+    if (error && error.name === 'AbortError') {
+        throw new Error("Red inestable. Subida cancelada por seguridad.");
     }
-    async addRowToTable(values, tableName) {
-        if (typeof window.guardarUniversal === 'function') {
-            await window.guardarUniversal();
-        }
-    }
-    async createFile(fileName, blob) {
-        const token = await this.getToken();
-        const response = await fetch(
-            `https://graph.microsoft.com/v1.0/me/drive/root:/${encodeURIComponent(fileName)}:/content`,
-            {
-                method: 'PUT',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-                },
-                body: blob
-            }
-        );
-        if (!response.ok) throw this._error(response.status, "Error al crear archivo en OneDrive (HTTP " + response.status + ")", this._retryAfterMs(response));
-        const data = await response.json();
-        this.fileId = data.id;
-        localStorage.setItem("aidanai_file_id", data.id);
-        this._setETag(data.eTag || response.headers.get('ETag') || response.headers.get('etag') || null);
-        return data;
-    }
+    throw error;
 }
-// === FIN ONEDRIVE V3 ===
+}
+// --- 5. AÑADIR FILA SIN ROMPER LA CACHÉ DE LA NUBE ---
+async addRowToTable(values, tableName) {
+try {
+await new Promise(r => setTimeout(r, 50));
+if (typeof window.guardarUniversal === 'function') {
+await window.guardarUniversal();
+}
+} catch (e) {
+if (typeof notify === 'function') {
+notify('⚠️ Error al guardar en la nube. Revisa la conexión.', 'error');
+}
+throw e; // Propagar para que el llamador pueda reaccionar
+}
+}
+// --- 6. CREAR ARCHIVO NUEVO EN ONEDRIVE ---
+async createFile(fileName, blob) {
+const token = await this.getToken();
+const response = await fetch(
+`https://graph.microsoft.com/v1.0/me/drive/root:/${fileName}:/content`,
+{
+method: 'PUT',
+headers: {
+'Authorization': `Bearer ${token}`,
+'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+},
+body: blob
+}
+);
+if (!response.ok) throw new Error("Error al crear archivo");
+const data = await response.json();
+this.fileId = data.id;
+localStorage.setItem("aidanai_file_id", data.id);
+this.lastETag = response.headers.get('ETag') || response.headers.get('etag') || null;
+return data;
+}
+}
 // Instancia única global
 const oneDrive = new OneDriveManager();
 // ==========================================
@@ -4505,13 +4234,7 @@ async function iniciarSistema() {
     // 1. PRIMER INTENTO: CONEXIÓN SILENCIOSA
     try {
         if(barra) barra.innerText = "☁️ Verificando Nube...";
-        await oneDrive.getToken();
-        if (window.recuperarGuardadoPendiente && await window.recuperarGuardadoPendiente()) {
-            if (typeof window.detenerAnimacionCargaNumeros === 'function') window.detenerAnimacionCargaNumeros();
-            cambiarModo('cloud');
-            if(barra) barra.innerText = "☁️ Sincronizando cambios pendientes...";
-            return;
-        }
+        await oneDrive.getToken(); 
         if(barra) barra.innerText = "⬇️ Bajando datos...";
         const wb = await oneDrive.loadFile();
         
@@ -4617,60 +4340,64 @@ else if (typeof actualizarDashboard === 'function') actualizarDashboard();
 // ==========================================
 window.crearBackupNube = async function(forzarManual = false) {
     if (!window.modoNube) {
-        if (forzarManual) notify("⚠️ Conecta la nube para backups", "warning");
-        return;
+if(forzarManual) notify("⚠️ Conecta la nube para backups", "warning");
+return;
+}
+try {
+if(forzarManual) notify("🛡️ Asegurando datos...", "loading");
+const token = await oneDrive.getToken();
+const fileId = await oneDrive.getFileId();
+// Usamos el ID de carpeta cacheado si existe para evitar un GET innecesario
+let folderId = oneDrive.backupFolderId || localStorage.getItem('aidanai_backup_folder_id');
+const resolverCarpetaBackup = async () => {
+    const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
+    const resSearch = await fetch(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } });
+    const dataSearch = await resSearch.json();
+    if (dataSearch.value && dataSearch.value.length > 0) {
+        return dataSearch.value[0].id;
     }
-    try {
-        if (forzarManual) notify("🛡️ Asegurando datos...", "loading");
-        const token = await oneDrive.getToken();
-        const fileId = await oneDrive.getFileId();
-        let folderId = oneDrive.backupFolderId || localStorage.getItem('aidanai_backup_folder_id');
-        const resolverCarpetaBackup = async () => {
-            const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
-            const resSearch = await fetch(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } });
-            if (!resSearch.ok) throw new Error('Error buscando carpeta de backup (' + resSearch.status + ')');
-            const dataSearch = await resSearch.json();
-            if (dataSearch.value && dataSearch.value.length > 0) return dataSearch.value[0].id;
-            const resNew = await fetch("https://graph.microsoft.com/v1.0/me/drive/root/children", {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ "name": "AIDANAI_SEGURIDAD", "folder": {} })
-            });
-            if (!resNew.ok) throw new Error('Error creando carpeta de backup (' + resNew.status + ')');
-            const dataNew = await resNew.json();
-            return dataNew.id;
-        };
-        if (!folderId) {
-            folderId = await resolverCarpetaBackup();
-            oneDrive.backupFolderId = folderId;
-            if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
-        }
-        const fechaHora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const urlCopy = `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/copy`;
-        let resCopy = await fetch(urlCopy, {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
-        });
-        if (resCopy.status === 404) {
-            localStorage.removeItem('aidanai_backup_folder_id');
-            oneDrive.backupFolderId = null;
-            folderId = await resolverCarpetaBackup();
-            oneDrive.backupFolderId = folderId;
-            if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
-            resCopy = await fetch(urlCopy, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
-            });
-        }
-        if (!resCopy.ok && resCopy.status !== 202) throw new Error('Error copiando backup (' + resCopy.status + ')');
-        if (forzarManual) notify("✅ Backup creado en OneDrive", "success");
-        if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
-    } catch (e) {
-        window.AppLog && AppLog.warn('crearBackupNube', e);
-        if (forzarManual) notify('❌ No se pudo crear el backup', 'error');
-    }
+    const resNew = await fetch("https://graph.microsoft.com/v1.0/me/drive/root/children", {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ "name": "AIDANAI_SEGURIDAD", "folder": {} })
+    });
+    const dataNew = await resNew.json();
+    return dataNew.id;
+};
+if (!folderId) {
+    folderId = await resolverCarpetaBackup();
+    oneDrive.backupFolderId = folderId;
+    if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
+}
+const fechaHora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+const urlCopy = `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/copy`;
+let resCopy = await fetch(urlCopy, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
+});
+if (resCopy.status === 404) {
+    // La carpeta cacheada pudo borrarse manualmente: la resolvemos y reintentamos una vez
+    localStorage.removeItem('aidanai_backup_folder_id');
+    oneDrive.backupFolderId = null;
+    folderId = await resolverCarpetaBackup();
+    oneDrive.backupFolderId = folderId;
+    if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
+    resCopy = await fetch(urlCopy, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
+    });
+}
+if (!resCopy.ok && resCopy.status !== 202) throw new Error('Error copiando backup (' + resCopy.status + ')');
+if(forzarManual) notify("✅ Backup creado en OneDrive", "success");
+// ✅ FIX BUG-2: actualizarInfoBackup nunca era llamada → indicador siempre decía
+// "No se ha hecho backup hoy" aunque se hubiera hecho correctamente.
+if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
+} catch (e) {
+    window.AppLog && AppLog.warn('crearBackupNube', e);
+    if (forzarManual) notify('❌ No se pudo crear el backup', 'error');
+}
 };
 // ==========================================
 // 🔄 GESTIÓN DE DATOS UNIFICADA (LOCAL Y NUBE)
@@ -4694,11 +4421,6 @@ window.iniciarCargaNube = async function() {
             }
         }
 
-        if (window.recuperarGuardadoPendiente && await window.recuperarGuardadoPendiente()) {
-            cambiarModo('cloud');
-            notify("☁️ Sincronizando cambios pendientes...", "loading");
-            return;
-        }
         // 2. Si pasa el login (o ya había token), procedemos a la descarga
         notify("Descargando Excel...", "loading");
         await cargarDesdeNube();
@@ -4783,13 +4505,11 @@ window.procesarLibroLeido = async function(wb, opts) {
 const _silencioso = !!(opts && opts.silencioso);
 if (typeof XLSX === 'undefined') {
     if (window.AppAssets && typeof window.AppAssets.xlsx === 'function') {
-        try {
-            await window.AppAssets.xlsx();
-            return await window.procesarLibroLeido(wb, opts);
-        } catch (error) {
-            if (typeof notify === 'function') notify('❌ No se pudo cargar el lector de Excel', 'error');
-            return;
-        }
+        window.AppAssets.xlsx()
+            .then(() => window.procesarLibroLeido(wb))
+            .catch(error => {
+                if (typeof notify === 'function') notify('❌ No se pudo cargar el lector de Excel', 'error');
+            });
     } else if (typeof notify === 'function') {
         notify('❌ Lector de Excel no disponible', 'error');
     }
@@ -4954,14 +4674,18 @@ if (wsHistCarteraName) {
   window.historicoCartera = window.historicoCartera || [];
 }
 if (!_silencioso) {
+    // Actualizar UI de forma reactiva
     window.UIEvents.emitir('datos:actualizados');
+    // ✅ BD cargada: actualizar semáforo según estado de pendientes
     if (window.AppState) {
         if (window.AppState.hayPendientes()) {
-            window.AppState.actualizarSemaforo('amarillo');
+            window.AppState.actualizarSemaforo('amarillo'); // Hay movimientos sin sincronizar
         } else {
-            window.AppState.actualizarSemaforo('verde');
+            window.AppState.actualizarSemaforo('verde');    // Todo limpio
         }
     }
+    // 🛑 PUNTO CENTRAL: las cifras ya están calculadas y emitidas.
+    // Detenemos la animación de carga (cubre nube, local y refresco silencioso).
     if (typeof window.detenerAnimacionCargaNumeros === 'function') {
         requestAnimationFrame(() => window.detenerAnimacionCargaNumeros());
     }
@@ -5691,10 +5415,7 @@ else {
             else if (desc.includes('<< DE:')) cuentaHermana = desc.split('<< DE:')[1].split('|')[0].trim();
             window.datos = window.datos.filter(m => {
                 if (m.id === idExistente) return false;
-                if (m.tipo === 'traspaso' && m.ts === movOriginal.ts && m.cuenta === cuentaHermana) {
-                    if (window.Tombstones) window.Tombstones.mark('mov', m.id);
-                    return false;
-                }
+                if (m.tipo === 'traspaso' && m.ts === movOriginal.ts && m.cuenta === cuentaHermana) return false;
                 return true;
             });
         } else {
@@ -5702,25 +5423,32 @@ else {
         }
     }
     
-        if (window.Tombstones) {
-            if (idExistente && !movimientosParaLocal.some(m => String(m.id) === String(idExistente))) {
-                window.Tombstones.mark('mov', idExistente);
-            }
-            movimientosParaLocal.forEach(m => window.Tombstones.clear('mov', m.id));
-        }
-        movimientosParaLocal.forEach(m => window.datos.push(m));
+    movimientosParaLocal.forEach(m => window.datos.push(m));
     
-    // 🚀 Guardado durable instantáneo (IndexedDB) + subida en segundo plano
-    const guardadoOk = await window.guardarUniversal(movimientosParaLocal, { skipEmit: true });
-    if (!guardadoOk) throw new Error("No se pudo guardar el movimiento");
+    // 🚀 UX OPTIMISTA INSTANTÁNEA: actualizamos pantalla y cerramos modal al momento
+    // mientras la subida rápida a OneDrive corre en segundo plano (con cola anti-pérdidas).
     if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
     if (typeof window.cerrarModal === 'function') window.cerrarModal();
-    window.mostrarToast(window.modoNube ? "Guardado · sincronizando con OneDrive" : "Guardado con éxito", "success");
-    
     if (typeof vibrar === 'function') {
         if (modoActual === 'traspaso') vibrar('traspaso');
         else if (modoActual === 'gasto' || modoActual === 'pago') vibrar('gasto');
         else vibrar('ingreso');
+    }
+    const _enNube = !!(window.modoNube || (typeof oneDrive !== 'undefined' && oneDrive.msalInstance && oneDrive.msalInstance.getAllAccounts().length > 0));
+    if (_enNube) {
+        if (typeof notify === 'function') notify("☁️ Sincronizando con OneDrive...", "loading");
+        window.guardarUniversal(movimientosParaLocal, { skipEmit: true })
+            .then((ok) => {
+                if (ok && !(window.AppState && window.AppState.hayPendientes())) {
+                    window.mostrarToast("Guardado en OneDrive", "success");
+                }
+            })
+            .catch((err) => {
+                window.mostrarToast((err && err.message) || "Error al guardar en la nube", "error");
+            });
+    } else {
+        await window.guardarUniversal(movimientosParaLocal, { skipEmit: true });
+        window.mostrarToast("Guardado con éxito", "success");
     }
 } catch (error) {
     // Muestra cualquier error directamente sin pasar por la sala de espera local
@@ -5837,7 +5565,6 @@ const longitudAntes = window.datos.length;
 window.datos = window.datos.filter(m => String(m.id) !== String(id));
 // 3. Verificación
 if (window.datos.length < longitudAntes) {
-if (window.Tombstones) window.Tombstones.mark('mov', id);
 // 4. GUARDAR CAMBIOS (Usando la función universal que ya tienes)
 if (typeof window.guardarUniversal === 'function') {
 await window.guardarUniversal();
@@ -6311,113 +6038,22 @@ function accionFab(tipo) {
     }
 }
 // ==========================================
-// 💾 GUARDADO OPTIMIZADO V2 (cola en segundo plano + Worker + IndexedDB)
-// - guardarUniversal() ya NO espera a OneDrive: guarda una copia durable en
-//   IndexedDB, actualiza la UI y devuelve el control. La subida va detrás.
-// - Varios guardados seguidos se fusionan en una sola subida (la última).
-// - El Excel se genera en un Web Worker: la pantalla no se congela.
-// - La copia cifrada local (PBKDF2 200k) se hace en tiempo libre, no antes
-//   de subir. Antes bloqueaba cada guardado.
-// - Si la subida falla, el pendiente queda en IndexedDB y se reintenta al
-//   recuperar conexión o al reabrir la app.
-// === INICIO MOTOR GUARDADO V3 (HÍBRIDO DURABLE) ===
-const _colaGuardado = {
-    generacion: 0,
-    generacionSubida: 0,
-    snapshot: null,
-    subiendo: false,
-    temporizador: null,
-    temporizadorReintento: null,
-    temporizadorEmitir: null,
-    fallosSeguidos: 0,
-    esperas: [],
-    recuperacionIntentada: false,
-    requiereFusionRemota: false
-};
-window.__aidanaiGuardadoSinPersistir = false;
-window.hayGuardadoPendiente = function() {
-    return _colaGuardado.subiendo
-        || _colaGuardado.generacionSubida < _colaGuardado.generacion
-        || !!window.__aidanaiGuardadoSinPersistir;
-};
-const _IDB_CLAVE = 'pending-cloud-save-v1';
-
-function _idbAbrir() {
-    return new Promise((resolve, reject) => {
-        if (!window.indexedDB) { reject(new Error('IndexedDB no disponible')); return; }
-        const req = indexedDB.open('aidanai-save-queue', 1);
-        req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
-}
-async function _idbOperacion(modo, fn) {
-    const db = await _idbAbrir();
-    try {
-        return await new Promise((resolve, reject) => {
-            const tx = db.transaction('kv', modo);
-            const store = tx.objectStore('kv');
-            const req = fn(store);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-        });
-    } finally { db.close(); }
-}
-const _idbGet = () => _idbOperacion('readonly', s => s.get(_IDB_CLAVE)).catch(() => null);
-const _idbPut = (valor) => _idbOperacion('readwrite', s => s.put(valor, _IDB_CLAVE)).then(() => true).catch(() => false);
-const _idbDelete = () => _idbOperacion('readwrite', s => s.delete(_IDB_CLAVE)).then(() => true).catch(() => false);
-
-function _clonarSeguro(v, fallback) {
-    try { return structuredClone(v); }
-    catch (_) {
-        try { return JSON.parse(JSON.stringify(v === undefined ? fallback : v)); }
-        catch (__) { return fallback; }
-    }
-}
-
-function _snapshotEstado() {
-    return {
-        version: 3,
-        savedAt: Date.now(),
-        generacion: _colaGuardado.generacion,
-        datos: window.datos || [],
-        datosfijos: window.datosfijos || [],
-        mapaCuentas: window.mapaCuentas || {},
-        listaConceptosConfig: window.listaConceptosConfig || [],
-        listaBeneficiariosConfig: window.listaBeneficiariosConfig || [],
-        datosCartera: window.datosCartera || [],
-        historicoCartera: window.historicoCartera || [],
-        tombstones: window.Tombstones ? window.Tombstones.toJSON() : { mov: {}, fijos: {}, cartera: {} },
-        pinHash: localStorage.getItem('aidanai_pw_v3') || ""
-    };
-}
-
-// Construye las 5 hojas AOA saneadas con metadatos de columnas de fecha.
-// SIEMPRE emite Cartera e Historico_Cartera (incluso vacías) para que borrar el
-// último registro limpie correctamente la hoja en OneDrive.
-window._construirPayloadExcel = function(snapOrDatos) {
-    const esSnap = snapOrDatos && !Array.isArray(snapOrDatos) && typeof snapOrDatos === 'object' && Array.isArray(snapOrDatos.datos);
-    const snap = esSnap ? snapOrDatos : _snapshotEstado();
-    const movs = esSnap ? (snap.datos || []) : (Array.isArray(snapOrDatos) ? snapOrDatos : (window.datos || []));
+// 💾 GUARDADO MAESTRO BLINDADO (V6: Rendimiento + AES-GCM) - CORREGIDO fijos & CARTERA
+// ==========================================
+// Helper rápido: construye las matrices AOA exactas para las 5 hojas del Excel
+window._construirPayloadExcel = function(datosMovs) {
     const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
     const FM = window.FinanceModel;
-    const comoFecha = (v, ts) => {
-        if (v instanceof Date && !isNaN(v.getTime())) return v;
-        if (FM && typeof FM.parseFecha === 'function') {
-            const pf = FM.parseFecha(v || ts);
-            if (pf instanceof Date && !isNaN(pf.getTime())) return pf;
-        }
-        const d = new Date(ts || v);
-        return isNaN(d.getTime()) ? new Date() : d;
-    };
+    const sheets = [];
 
+    // Hoja 1: Movimientos
     const aoaMovs = [["Id", "Fecha", "Cuenta", "Concepto", "Importe", "Descripcion", "Beneficiario", "Tipo"]];
-    for (let i = 0; i < movs.length; i++) {
-        const d = movs[i];
-        const imp = FM ? FM.parseMoney(d.importe) : Number(d.importe || 0);
+    for (let i = 0; i < datosMovs.length; i++) {
+        const d = datosMovs[i];
+        const imp = FM.parseMoney(d.importe);
         aoaMovs.push([
             d.id,
-            comoFecha(d.fecha, d.ts),
+            d.fecha instanceof Date ? d.fecha : FM.parseFecha(d.fecha || d.ts),
             d.cuenta,
             d.concepto,
             imp,
@@ -6426,31 +6062,36 @@ window._construirPayloadExcel = function(snapOrDatos) {
             d.tipo || (imp >= 0 ? 'ingreso' : 'gasto')
         ]);
     }
+    sheets.push({ name: "Movimientos", aoa: aoaMovs, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
-    const listaCuentas = Object.entries(snap.mapaCuentas || {});
-    const rawConceptos = snap.listaConceptosConfig || [];
-    const rawBeneficiarios = snap.listaBeneficiariosConfig || [];
+    // Hoja 2: Configuracion
+    const listaCuentas = Object.entries(window.mapaCuentas || {});
+    const rawConceptos = window.listaConceptosConfig || window.listaConceptos || [];
+    const rawBeneficiarios = window.listaBeneficiariosConfig || window.listaBeneficiarios || [];
     const maxFilas = Math.max(listaCuentas.length, rawConceptos.length, rawBeneficiarios.length);
+    const pinHash0 = localStorage.getItem('aidanai_pw_v3') || "";
     const aoaConfig = [["CUENTA", "TIPO", "ES_INVERSION", "CONCEPTO", "BENEFICIARIO", "SEC_PIN_HASH"]];
     for (let i = 0; i < maxFilas; i++) {
         const c = listaCuentas[i];
         aoaConfig.push([
             c ? CLEAN(c[0]) : "",
-            c ? CLEAN(c[1] && c[1].tipo) : "",
-            c ? (c[1] && c[1].esInversion ? "SI" : "NO") : "",
+            c ? CLEAN(c[1].tipo) : "",
+            c ? (c[1].esInversion ? "SI" : "NO") : "",
             rawConceptos[i] ? CLEAN(rawConceptos[i]) : "",
             rawBeneficiarios[i] ? CLEAN(rawBeneficiarios[i]) : "",
-            i === 0 ? (snap.pinHash || "") : ""
+            i === 0 ? pinHash0 : ""
         ]);
     }
+    sheets.push({ name: "Configuracion", aoa: aoaConfig });
 
-    const aoaFijos = [["ID", "PROXIMA_FECHA", "FRECUENCIA", "DIAS_SEMANA", "TIPO_REGLA", "CUENTA", "CUENTA_DESTINO", "IMPORTE", "CONCEPTO", "BENEFICIARIO", "DESCRIPCION"]];
-    const listaRec = snap.datosfijos || [];
+    // Hoja 3: fijos
+    const listaRec = window.datosfijos || [];
+    const aoaRec = [["ID", "PROXIMA_FECHA", "FRECUENCIA", "DIAS_SEMANA", "TIPO_REGLA", "CUENTA", "CUENTA_DESTINO", "IMPORTE", "CONCEPTO", "BENEFICIARIO", "DESCRIPCION"]];
     for (let i = 0; i < listaRec.length; i++) {
         const r = listaRec[i];
-        aoaFijos.push([
+        aoaRec.push([
             r.id,
-            comoFecha(r.fechaProx),
+            FM.parseFecha(r.fechaProx),
             r.frecuencia,
             r.diasSemana || "",
             r.tipoRegla || "gasto",
@@ -6462,393 +6103,322 @@ window._construirPayloadExcel = function(snapOrDatos) {
             r.descripcion || ""
         ]);
     }
+    sheets.push({ name: "fijos", aoa: aoaRec, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
-    const aoaCartera = [["ID", "TICKER", "NOMBRE", "TIPO", "CUENTA", "CANTIDAD", "PRECIO_COMPRA", "PRECIO_ACTUAL", "PRECIO_FUENTE", "PRECIO_ACTUALIZADO", "FECHA_COMPRA", "NOTAS"]];
-    const listaCartera = snap.datosCartera || [];
-    for (let i = 0; i < listaCartera.length; i++) {
-        const p = window.sanitizarPosicionCartera ? window.sanitizarPosicionCartera(listaCartera[i]) : listaCartera[i];
-        aoaCartera.push([
-            p.id, p.ticker, p.nombre, p.tipo, p.cuenta, p.cantidad,
-            p.precioCompra, p.precioActual, p.precioFuente || "",
-            p.precioActualizadoEn || "", p.fechaCompra || "", p.notas || p.notes || ""
-        ]);
+    // Hoja 4: Cartera
+    const listaCartera = window.datosCartera || [];
+    if (listaCartera.length > 0) {
+        const aoaCartera = [["ID","TICKER","NOMBRE","TIPO","CUENTA","CANTIDAD","PRECIO_COMPRA","PRECIO_ACTUAL","PRECIO_FUENTE","PRECIO_ACTUALIZADO","FECHA_COMPRA","NOTAS"]];
+        for (let i = 0; i < listaCartera.length; i++) {
+            const p = window.sanitizarPosicionCartera(listaCartera[i]);
+            aoaCartera.push([
+                p.id, p.ticker, p.nombre, p.tipo, p.cuenta, p.cantidad,
+                p.precioCompra, p.precioActual, p.precioFuente || "",
+                p.precioActualizadoEn || "", p.fechaCompra || "", p.notas || p.notes || ""
+            ]);
+        }
+        sheets.push({ name: "Cartera", aoa: aoaCartera });
     }
 
-    const aoaHist = [["FECHA", "VALOR", "COSTE"]];
-    const listaHist = snap.historicoCartera || [];
-    for (let i = 0; i < listaHist.length; i++) {
-        const h = listaHist[i];
-        aoaHist.push([comoFecha(h.fecha, h.ts), h.valor, typeof h.coste === 'number' ? h.coste : ""]);
+    // Hoja 5: Historico_Cartera
+    const listaHist = window.historicoCartera || [];
+    if (listaHist.length > 0) {
+        const aoaHist = [["FECHA", "VALOR", "COSTE"]];
+        for (let i = 0; i < listaHist.length; i++) {
+            const h = listaHist[i];
+            aoaHist.push([
+                h.fecha instanceof Date ? h.fecha : new Date(h.ts),
+                h.valor,
+                typeof h.coste === 'number' ? h.coste : ""
+            ]);
+        }
+        sheets.push({ name: "Historico_Cartera", aoa: aoaHist, dateCols: [0], dateFmt: "dd/mm/yyyy" });
     }
 
-    return [
-        { name: "Movimientos", aoa: aoaMovs, dateCols: [1], dateFmt: "dd/mm/yyyy" },
-        { name: "Configuracion", aoa: aoaConfig },
-        { name: "fijos", aoa: aoaFijos, dateCols: [1], dateFmt: "dd/mm/yyyy" },
-        { name: "Cartera", aoa: aoaCartera },
-        { name: "Historico_Cartera", aoa: aoaHist, dateCols: [0], dateFmt: "dd/mm/yyyy" }
-    ];
+    return { sheets };
 };
 
-window._generarBytesExcel = async function(snapOrPayload) {
-    const hojas = Array.isArray(snapOrPayload) ? snapOrPayload : window._construirPayloadExcel(snapOrPayload);
-    if (window.AppXlsxWorker && window.AppXlsxWorker.write) {
+// Serializa el payload en Web Worker (con compresión nativa deflate-raw) o hace fallback limpio al hilo principal.
+window._serializarExcelRapido = async function(payload) {
+    if (window.AppXlsxWorker && typeof window.AppXlsxWorker.write === 'function') {
         try {
-            const buffer = await window.AppXlsxWorker.write(hojas, true);
-            if (buffer) return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-        } catch (e) {
-            window.AppLog && AppLog.warn('xlsxWorker.write', e);
+            const workerBuf = await window.AppXlsxWorker.write(payload, true);
+            if (workerBuf) return workerBuf;
+        } catch (wErr) {
+            window.AppLog && AppLog.warn('AppXlsxWorker.write fallback', wErr);
         }
     }
     if (window.AppAssets) await window.AppAssets.xlsx();
     if (window._xlsxBuildAndPackMain) {
-        const out = await window._xlsxBuildAndPackMain.writeSheets(hojas);
-        return out instanceof Uint8Array ? out : new Uint8Array(out);
+        return await window._xlsxBuildAndPackMain.writePayload(payload);
     }
     const wb = XLSX.utils.book_new();
-    hojas.forEach(h => {
-        const aoa = h.aoa || h.rows || [];
-        const ws = XLSX.utils.aoa_to_sheet(aoa, { dateNF: h.dateFmt || 'dd/mm/yyyy' });
-        XLSX.utils.book_append_sheet(wb, ws, h.name);
-    });
-    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
-    return out instanceof Uint8Array ? out : new Uint8Array(out);
+    for (let i = 0; i < payload.sheets.length; i++) {
+        const sh = payload.sheets[i];
+        const ws = XLSX.utils.aoa_to_sheet(sh.aoa || []);
+        XLSX.utils.book_append_sheet(wb, ws, sh.name);
+    }
+    return XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: false });
 };
-window._serializarExcelRapido = window._generarBytesExcel;
 
-function _emitirDatosPronto() {
-    if (_colaGuardado.temporizadorEmitir) return;
-    _colaGuardado.temporizadorEmitir = setTimeout(() => {
-        _colaGuardado.temporizadorEmitir = null;
-        if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
-    }, 30);
-}
-
-function _programarCopiaCifrada(generacion, snap) {
-    const pinSession = (typeof PinSecurity !== 'undefined') ? PinSecurity.getSession() : "";
-    if (!pinSession || typeof CryptoSystem === 'undefined' || typeof CryptoSystem.guardarCacheDiferido !== 'function') return;
-    const paquete = {
-        movimientos: snap.datos,
-        fijos: snap.datosfijos,
-        config: {
-            cuentas: snap.mapaCuentas,
-            conceptos: snap.listaConceptosConfig,
-            beneficiarios: snap.listaBeneficiariosConfig
-        },
-        fechaGuardado: new Date().toISOString()
-    };
-    CryptoSystem.guardarCacheDiferido(paquete, pinSession, () => generacion === _colaGuardado.generacion);
-}
-
-// Fusión segura en conflictos 412 (o recuperación sin ETag):
-// - silencioso:true evita repintar UI en mitad del merge
-// - respeta tombstones (borrados no resucitan)
-// - fusiona fijos, cartera, histórico, cuentas, conceptos y beneficiarios sin pisar cambios remotos
-// - preserva cualquier edición concurrente realizada mientras descargaba OneDrive
-async function _resolverConflicto(snapLocal) {
-    const genAntesFetch = _colaGuardado.generacion;
-    const wbFresco = await oneDrive.loadFile();
-
-    // Si el usuario siguió editando mientras bajábamos el Excel remoto, usamos la instantánea más nueva
-    const fuenteLocal = (_colaGuardado.generacion > genAntesFetch && _colaGuardado.snapshot)
-        ? _colaGuardado.snapshot
-        : snapLocal;
-
-    const localDatos = _clonarSeguro(fuenteLocal.datos || [], []);
-    const localFijos = _clonarSeguro(fuenteLocal.datosfijos || [], []);
-    const localCartera = _clonarSeguro(fuenteLocal.datosCartera || [], []);
-    const localHistorico = _clonarSeguro(fuenteLocal.historicoCartera || [], []);
-    const localCuentas = _clonarSeguro(fuenteLocal.mapaCuentas || {}, {});
-    const localConceptos = _clonarSeguro(fuenteLocal.listaConceptosConfig || [], []);
-    const localBeneficiarios = _clonarSeguro(fuenteLocal.listaBeneficiariosConfig || [], []);
-    const tombstones = window.Tombstones
-        ? window.Tombstones.merge(fuenteLocal.tombstones)
-        : (fuenteLocal.tombstones || { mov: {}, fijos: {}, cartera: {} });
-
-    await procesarLibroLeido(wbFresco, { silencioso: true });
-
-    // 1. Movimientos (remoto + local, respetando tombstones)
-    window.datos = window.fusionarMovimientos(window.datos, localDatos, tombstones);
-
-    // 2. Reglas fijas (fusión por ID: remoto base, local prevalece, tombstones eliminan)
-    const mapaFijos = new Map();
-    const localFijosIds = new Set(localFijos.map(r => String(r.id)));
-    (window.datosfijos || []).forEach(r => {
-        const key = String(r.id);
-        if (tombstones.fijos && Object.prototype.hasOwnProperty.call(tombstones.fijos, key) && !localFijosIds.has(key)) return;
-        mapaFijos.set(key, r);
-    });
-    localFijos.forEach(r => mapaFijos.set(String(r.id), r));
-    window.datosfijos = Array.from(mapaFijos.values());
-
-    // 3. Cartera (fusión por ID: remoto base, local prevalece, tombstones eliminan)
-    const mapaCartera = new Map();
-    const localCarteraIds = new Set(localCartera.map(p => String(p.id)));
-    (window.datosCartera || []).forEach(p => {
-        const key = String(p.id);
-        if (tombstones.cartera && Object.prototype.hasOwnProperty.call(tombstones.cartera, key) && !localCarteraIds.has(key)) return;
-        mapaCartera.set(key, p);
-    });
-    localCartera.forEach(p => mapaCartera.set(String(p.id), p));
-    window.datosCartera = Array.from(mapaCartera.values());
-
-    // 4. Histórico de cartera (fusión por ts)
-    const mapaHistorico = new Map();
-    (window.historicoCartera || []).forEach(h => mapaHistorico.set(h.ts, h));
-    localHistorico.forEach(h => mapaHistorico.set(h.ts, h));
-    window.historicoCartera = Array.from(mapaHistorico.values()).sort((a, b) => a.ts - b.ts);
-
-    // 5. Configuración (fusión no destructiva de cuentas, conceptos y beneficiarios)
-    window.mapaCuentas = Object.assign({}, window.mapaCuentas || {}, localCuentas);
-    window.listaCuentasConfig = Object.keys(window.mapaCuentas).sort();
-    window.listaConceptosConfig = [...new Set([...(window.listaConceptosConfig || []), ...localConceptos])].sort();
-    window.listaBeneficiariosConfig = [...new Set([...(window.listaBeneficiariosConfig || []), ...localBeneficiarios])].sort();
-
-    _colaGuardado.requiereFusionRemota = false;
-    _colaGuardado.generacion++;
-    _colaGuardado.snapshot = _snapshotEstado();
-    window.__aidanaiGuardadoSinPersistir = !(await _idbPut(_colaGuardado.snapshot));
-    _emitirDatosPronto();
-}
-
-function _resolverEsperas(ok) {
-    const esperas = _colaGuardado.esperas.splice(0);
-    esperas.forEach(r => { try { r(ok); } catch (_) {} });
-}
-
-async function _subirPendiente() {
-    if (_colaGuardado.subiendo) return;
-    if (_colaGuardado.generacionSubida >= _colaGuardado.generacion) return;
-    if (!window.modoNube) return;
-    _colaGuardado.subiendo = true;
-    const btn = document.getElementById('btn-guardar');
-    const textoOriginal = btn ? btn.innerHTML : '';
-    if (window.AppState) window.AppState.setGuardando(true);
-    if (btn) btn.innerHTML = '<span class="material-icons spin">sync</span> SINCRONIZANDO...';
-    let ultimoError = null;
-    let fusionPreviaHecha = false;
-    let conflictosSeguidos = 0;
-    try {
-        while (_colaGuardado.generacionSubida < _colaGuardado.generacion) {
-            const generacionObjetivo = _colaGuardado.generacion;
-            const snap = _colaGuardado.snapshot || _snapshotEstado();
-
-            // Si recuperamos cola offline sin ETag conocido, fusionamos una vez antes de subir para no pisar otro dispositivo.
-            if (!fusionPreviaHecha && (_colaGuardado.requiereFusionRemota || !oneDrive.lastETag)) {
-                fusionPreviaHecha = true;
-                if (navigator.onLine) {
-                    if (typeof notify === 'function') notify("🔄 Verificando cambios de la nube...", "loading");
-                    try {
-                        await _resolverConflicto(snap);
-                        continue;
-                    } catch (syncErr) {
-                        // Si el archivo remoto existe pero hay error de red/auth, propagamos para reintentar luego.
-                        if (syncErr && syncErr.status !== 404) throw syncErr;
-                    }
-                }
-            }
-
-            const bytes = await window._generarBytesExcel(snap);
-            let subidaOk = false;
-            for (let intento = 1; intento <= 3 && !subidaOk; intento++) {
-                try {
-                    if (!navigator.onLine) {
-                        const err = new Error('Sin conexión a Internet.');
-                        err.retryable = true;
-                        throw err;
-                    }
-                    await oneDrive.saveFile(bytes);
-                    subidaOk = true;
-                } catch (e) {
-                    if (e && e.code === 'CONFLICT_412') {
-                        if (++conflictosSeguidos > 3) {
-                            throw oneDrive._error(412, "Conflicto continuo en OneDrive. Reintentaremos en unos segundos.");
-                        }
-                        if (typeof notify === 'function') notify("🔄 Fusionando datos de la nube...", "loading");
-                        await _resolverConflicto(snap);
-                        subidaOk = true;
-                        _colaGuardado.generacionSubida = generacionObjetivo;
-                        break;
-                    }
-                    ultimoError = e;
-                    const reintentable = !e || e.retryable !== false;
-                    if (!reintentable || intento === 3) throw e;
-                    const espera = (e && e.retryAfterMs) || (intento * 1200);
-                    await new Promise(r => setTimeout(r, espera));
-                }
-            }
-            if (subidaOk && _colaGuardado.generacionSubida < generacionObjetivo) {
-                _colaGuardado.generacionSubida = generacionObjetivo;
-            }
-        }
-        _colaGuardado.fallosSeguidos = 0;
-        await _idbDelete();
-        try { localStorage.removeItem('aidanai_buzon'); } catch (_) {}
-        if (window.AppState) window.AppState.setGuardando(false);
-        if (btn) btn.innerHTML = '<span class="material-icons">cloud_done</span> OK';
-        setTimeout(() => { if (btn) btn.innerHTML = textoOriginal; }, 1600);
-        _resolverEsperas(true);
-    } catch (e) {
-        ultimoError = e;
-        _colaGuardado.fallosSeguidos++;
-        if (window.AppState) {
-            window.AppState.isSaving = false;
-            window.AppState.actualizarSemaforo('amarillo');
-        }
-        if (btn) btn.innerHTML = textoOriginal;
-        const sesionCaducada = ultimoError && /interaction_required|Sesión caducada/.test(ultimoError.message || '');
-        if (_colaGuardado.fallosSeguidos === 1 && typeof notify === 'function') {
-            notify(sesionCaducada
-                ? "⚠️ Guardado en el dispositivo. Reconecta OneDrive para subirlo."
-                : "📶 Guardado en el dispositivo. Se subirá a OneDrive al recuperar conexión.", "warning");
-        }
-        if (!sesionCaducada && navigator.onLine) {
-            const espera = Math.min(15000 * Math.pow(2, _colaGuardado.fallosSeguidos - 1), 120000);
-            clearTimeout(_colaGuardado.temporizadorReintento);
-            _colaGuardado.temporizadorReintento = setTimeout(() => { _subirPendiente(); }, espera);
-        }
-        _resolverEsperas(false);
-    } finally {
-        _colaGuardado.subiendo = false;
-        if (_colaGuardado.generacionSubida < _colaGuardado.generacion
-            && !_colaGuardado.temporizadorReintento && navigator.onLine && !ultimoError) {
-            _programarSubida(0);
-        }
-    }
-}
-
-function _programarSubida(ms) {
-    clearTimeout(_colaGuardado.temporizador);
-    _colaGuardado.temporizador = setTimeout(() => { _subirPendiente(); }, ms == null ? 250 : ms);
-}
-window.addEventListener('online', () => {
-    if (_colaGuardado.generacionSubida < _colaGuardado.generacion) {
-        if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
-        _programarSubida(600);
-    }
-});
-window.esperarSincronizacionOneDrive = function() {
-    if (_colaGuardado.generacionSubida >= _colaGuardado.generacion) return Promise.resolve(true);
-    return new Promise(resolve => _colaGuardado.esperas.push(resolve));
-};
-window.limpiarGuardadoPendiente = async function() {
-    _colaGuardado.generacionSubida = _colaGuardado.generacion;
-    _colaGuardado.requiereFusionRemota = false;
-    await _idbDelete();
-};
-window.recuperarGuardadoPendiente = async function() {
-    if (_colaGuardado.recuperacionIntentada) return false;
-    _colaGuardado.recuperacionIntentada = true;
-    const pendiente = await _idbGet();
-    if (!pendiente || !Array.isArray(pendiente.datos)) return false;
-    const revivirFecha = (obj) => {
-        if (obj && obj.fecha && !(obj.fecha instanceof Date)) obj.fecha = new Date(obj.fecha);
-        if (obj && !obj.ts && obj.fecha) obj.ts = obj.fecha.getTime();
-        return obj;
-    };
-    window.datos = (pendiente.datos || []).map(revivirFecha);
-    window.datosfijos = pendiente.datosfijos || [];
-    window.mapaCuentas = pendiente.mapaCuentas || {};
-    window.listaCuentasConfig = Object.keys(window.mapaCuentas).sort();
-    window.listaConceptosConfig = pendiente.listaConceptosConfig || [];
-    window.listaBeneficiariosConfig = pendiente.listaBeneficiariosConfig || [];
-    window.datosCartera = pendiente.datosCartera || [];
-    window.historicoCartera = (pendiente.historicoCartera || []).map(revivirFecha);
-    if (window.Tombstones && pendiente.tombstones) {
-        window.Tombstones.merge(pendiente.tombstones);
-    }
-    if (pendiente.pinHash) {
-        try { localStorage.setItem('aidanai_pw_v3', pendiente.pinHash); } catch (_) {}
-    }
-    window.modoNube = true;
-    // Si no tenemos ETag persistido, forzamos fusión previa contra OneDrive antes de sobrescribir.
-    _colaGuardado.requiereFusionRemota = !(typeof oneDrive !== 'undefined' && oneDrive.lastETag);
-    _emitirDatosPronto();
-    await window.guardarUniversal();
-    return true;
+// Cola coalescida anti-pérdidas: si llega un guardado mientras otro está subiendo a OneDrive,
+// en lugar de descartarlo (antiguo return false), se acumula y se ejecuta automáticamente al terminar.
+window._saveQueueState = {
+    pending: false,
+    pendingRows: [],
+    pendingResolvers: [],
+    skipEmit: true
 };
 
 window.guardarUniversal = async function(nuevasFilas, opts) {
     const _skipEmit = !!(opts && opts.skipEmit);
-    try {
-        const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
-        const FM = window.FinanceModel;
+    const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
+    const FM = window.FinanceModel;
+
+    // Normaliza un lote de filas nuevas respetando el timestamp original si ya es válido
+    const normalizarFilas = (arr) => {
+        const lista = Array.isArray(arr) ? arr : [arr];
+        return lista.map(f => {
+            const rawFecha = f.FECHA || f.fecha;
+            let fechaFinal;
+            if (rawFecha instanceof Date && !isNaN(rawFecha.getTime())) {
+                fechaFinal = rawFecha;
+            } else if (typeof rawFecha === 'string' && rawFecha.includes('-')) {
+                const [y, m, d] = rawFecha.split('-').map(Number);
+                fechaFinal = new Date(y, m - 1, d);
+            } else {
+                fechaFinal = new Date(rawFecha || f.ts || Date.now());
+            }
+            const tsFinal = (typeof f.ts === 'number' && isFinite(f.ts)) ? f.ts : fechaFinal.getTime();
+            const imp = FM.parseMoney(f.IMPORTE !== undefined ? f.IMPORTE : (f.importe || 0));
+            return {
+                id: f.ID || f.id || uuid(),
+                fecha: fechaFinal,
+                cuenta: CLEAN(f.CUENTA || f.cuenta),
+                concepto: CLEAN(f.CONCEPTO || f.concepto),
+                importe: imp,
+                descripcion: CLEAN(f.DESCRIPCION || f.descripcion || f.detalle),
+                beneficiario: CLEAN(f.BENEFICIARIO || f.beneficiario),
+                ts: tsFinal,
+                tipo: f.tipo || f.TIPO || ((imp >= 0) ? 'ingreso' : 'gasto')
+            };
+        });
+    };
+
+    const aplicarFilasEnLista = (base, filas) => {
+        if (!filas || filas.length === 0) return base;
+        // Índice O(1) por id para evitar findIndex O(n^2) con miles de movimientos
+        const idxById = new Map();
+        for (let i = 0; i < base.length; i++) idxById.set(base[i].id, i);
+        for (let i = 0; i < filas.length; i++) {
+            const f = filas[i];
+            const pos = idxById.get(f.id);
+            if (pos === undefined) {
+                base.push(f);
+                idxById.set(f.id, base.length - 1);
+            } else {
+                base[pos] = f;
+            }
+        }
+        base.sort((a, b) => b.ts - a.ts);
+        return base;
+    };
+
+    // --- 1. SEMÁFORO DE SEGURIDAD (MUTEX + COLA COALESCIDA) ---
+    if (window.AppState && window.AppState.isSaving) {
+        const q = window._saveQueueState;
+        q.pending = true;
+        if (!_skipEmit) q.skipEmit = false;
         if (nuevasFilas) {
-            if (!Array.isArray(nuevasFilas)) nuevasFilas = [nuevasFilas];
-            const porId = new Map((window.datos || []).map(m => [String(m.id), m]));
-            nuevasFilas.forEach(f => {
-                let fechaFinal = new Date();
-                const rawFecha = f.FECHA || f.fecha;
-                if (rawFecha instanceof Date && !isNaN(rawFecha.getTime())) fechaFinal = rawFecha;
-                else if (typeof rawFecha === 'string' && rawFecha.includes('-')) {
-                    const partes = rawFecha.split('T')[0].split('-').map(Number);
-                    if (partes.length === 3 && !partes.some(isNaN)) {
-                        fechaFinal = new Date(partes[0], partes[1] - 1, partes[2]);
-                    } else {
-                        const alt = new Date(rawFecha);
-                        if (!isNaN(alt.getTime())) fechaFinal = alt;
-                    }
-                } else if (rawFecha) {
-                    const alt = new Date(rawFecha);
-                    if (!isNaN(alt.getTime())) fechaFinal = alt;
-                }
-                const importe = FM ? FM.parseMoney(f.IMPORTE != null ? f.IMPORTE : (f.importe || 0)) : Number(f.IMPORTE != null ? f.IMPORTE : (f.importe || 0));
-                const idFinal = f.ID || f.id || uuid();
-                if (window.Tombstones) window.Tombstones.clear('mov', idFinal);
-                const fila = {
-                    id: idFinal,
-                    fecha: fechaFinal,
-                    cuenta: CLEAN(f.CUENTA || f.cuenta),
-                    concepto: CLEAN(f.CONCEPTO || f.concepto),
-                    importe: importe,
-                    descripcion: CLEAN(f.DESCRIPCION || f.descripcion || f.detalle),
-                    beneficiario: CLEAN(f.BENEFICIARIO || f.beneficiario),
-                    ts: (typeof f.ts === 'number' && !isNaN(f.ts)) ? f.ts : fechaFinal.getTime(),
-                    tipo: f.tipo || f.TIPO || ((importe >= 0) ? 'ingreso' : 'gasto')
-                };
-                porId.set(String(fila.id), fila);
-            });
-            window.datos = Array.from(porId.values()).sort((a, b) => b.ts - a.ts);
+            const norm = normalizarFilas(nuevasFilas);
+            q.pendingRows.push(...norm);
+            if (!window.datos) window.datos = [];
+            aplicarFilasEnLista(window.datos, norm);
         }
-        if (!_skipEmit) _emitirDatosPronto();
-
-        if (!window.modoNube) {
-            const bytes = await window._generarBytesExcel(_snapshotEstado());
-            const url = URL.createObjectURL(new Blob([bytes], {
-                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            }));
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'aidanai-ctas.xlsx';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 4000);
-            await window.limpiarGuardadoPendiente();
-            if (window.AppState) window.AppState.actualizarSemaforo('verde');
-            return true;
-        }
-
-        _colaGuardado.generacion++;
-        const generacion = _colaGuardado.generacion;
-        _colaGuardado.snapshot = _snapshotEstado();
-        window.__aidanaiGuardadoSinPersistir = true;
-        if (window.AppState) window.AppState.setGuardando(true);
-        const persistido = await _idbPut(_colaGuardado.snapshot);
-        if (generacion === _colaGuardado.generacion) {
-            window.__aidanaiGuardadoSinPersistir = !persistido;
-        }
-        _programarCopiaCifrada(generacion, _colaGuardado.snapshot);
-        _programarSubida(250);
-        return true;
-    } catch (e) {
-        window.AppLog && AppLog.warn('guardarUniversal', e);
-        if (typeof notify === 'function') notify("❌ No se pudo guardar: " + (e && e.message ? e.message : e), "error");
-        return false;
+        return new Promise((resolve) => {
+            q.pendingResolvers.push(resolve);
+        });
     }
-};
-// === FIN MOTOR GUARDADO V3 ===
 
+    const btn = document.getElementById('btn-guardar');
+    const originalText = btn ? btn.innerHTML : 'GUARDAR';
+    const btnModal = document.getElementById('btn-modal-action');
+
+    window.AppState.setGuardando(true);
+    if (btn) btn.innerHTML = '<span class="material-icons spin">sync</span> GUARDANDO...';
+    if (btnModal) btnModal.innerHTML = '<span class="material-icons spin">sync</span> SUBIENDO...';
+    let datosFinales = window.datos || [];
+    let filasDelLote = nuevasFilas ? normalizarFilas(nuevasFilas) : null;
+    let exitoGlobal = true;
+
+    try {
+        if (!window.datos) window.datos = [];
+        if (filasDelLote && filasDelLote.length > 0) {
+            aplicarFilasEnLista(window.datos, filasDelLote);
+        }
+        datosFinales = [...window.datos];
+
+        // --- 2. CONSTRUIR PAYLOAD LIGERO (AOA) Y SUBIR A ONEDRIVE SIN BLOQUEO PBKDF2 ---
+        const usarNube = (window.modoNube || (typeof oneDrive !== 'undefined' && oneDrive.msalInstance && oneDrive.msalInstance.getAllAccounts().length > 0));
+        let payload = window._construirPayloadExcel(datosFinales);
+        let wboutCache = null;
+
+        if (usarNube) {
+            let exito = false;
+            let intentos = 0;
+            const maxRetries = 2;
+            while (!exito && intentos < maxRetries) {
+                try {
+                    intentos++;
+                    if (!navigator.onLine) throw new Error("Sin conexión a Internet.");
+                    // Serializa y comprime en el Web Worker (fuera del hilo principal)
+                    if (!wboutCache) {
+                        wboutCache = await window._serializarExcelRapido(payload);
+                    }
+                    await oneDrive.saveFile(wboutCache, "aidanai-ctas.xlsx");
+                    exito = true;
+                } catch (e) {
+                    if (e && e.code === 'CONFLICT_412') {
+                        if (typeof notify === 'function') notify("🔄 Fusionando datos de la nube...", "loading");
+                        try {
+                            const wbFresco = await oneDrive.loadFile();
+
+                            // Guardamos copias locales antes de leer la versión remota
+                            const fijosLocal = window.datosfijos ? JSON.parse(JSON.stringify(window.datosfijos)) : [];
+                            const carteraLocal = window.datosCartera ? JSON.parse(JSON.stringify(window.datosCartera)) : [];
+                            const historicoLocal = window.historicoCartera ? JSON.parse(JSON.stringify(window.historicoCartera)) : [];
+
+                            // silencioso: true evita repintar gráficos/tablas en mitad de la resolución del conflicto
+                            if (typeof procesarLibroLeido === 'function') {
+                                await procesarLibroLeido(wbFresco, { silencioso: true });
+                            }
+
+                            // Fusión de fijos (local prevalece por ID)
+                            if (fijosLocal.length > 0 || (window.datosfijos && window.datosfijos.length > 0)) {
+                                const mapaFijos = new Map();
+                                (window.datosfijos || []).forEach(r => mapaFijos.set(r.id, r));
+                                fijosLocal.forEach(r => mapaFijos.set(r.id, r));
+                                window.datosfijos = Array.from(mapaFijos.values());
+                            }
+                            // Fusión de cartera (local prevalece por ID)
+                            if (carteraLocal.length > 0 || (window.datosCartera && window.datosCartera.length > 0)) {
+                                const mapaCartera = new Map();
+                                (window.datosCartera || []).forEach(p => mapaCartera.set(p.id, p));
+                                carteraLocal.forEach(p => mapaCartera.set(p.id, p));
+                                window.datosCartera = Array.from(mapaCartera.values());
+                            }
+                            // Fusión de histórico (local prevalece por ts)
+                            if (historicoLocal.length > 0 || (window.historicoCartera && window.historicoCartera.length > 0)) {
+                                const mapaHistorico = new Map();
+                                (window.historicoCartera || []).forEach(h => mapaHistorico.set(h.ts, h));
+                                historicoLocal.forEach(h => mapaHistorico.set(h.ts, h));
+                                window.historicoCartera = Array.from(mapaHistorico.values()).sort((a, b) => a.ts - b.ts);
+                            }
+
+                            // Fusión de movimientos (local prevalece por ID, incluyendo llegadas en cola)
+                            datosFinales = window.fusionarMovimientos(window.datos, datosFinales);
+                            const qNow = window._saveQueueState;
+                            if (qNow && qNow.pendingRows && qNow.pendingRows.length > 0) {
+                                aplicarFilasEnLista(datosFinales, qNow.pendingRows);
+                            }
+                            window.datos = datosFinales;
+
+                            // Reconstruimos payload AOA actualizado con todas las hojas fusionadas
+                            payload = window._construirPayloadExcel(datosFinales);
+                            wboutCache = null;
+                        } catch (syncErr) {
+                            throw new Error("No se pudo resolver el conflicto.");
+                        }
+                    } else {
+                        if (intentos < maxRetries && navigator.onLine) await new Promise(r => setTimeout(r, 800));
+                    }
+                }
+            }
+
+            if (!exito) throw new Error("Fallo conexión OneDrive.");
+
+            // Éxito: limpiamos el buzón offline
+            localStorage.removeItem('aidanai_buzon');
+            if (window.AppState) window.AppState.actualizarSemaforo('verde');
+            if (btn) btn.innerHTML = '<span class="material-icons">cloud_done</span> OK';
+        } else {
+            if (window.AppAssets) await window.AppAssets.xlsx();
+            const wb = window._xlsxBuildAndPackMain
+                ? window._xlsxBuildAndPackMain.buildWorkbook(payload)
+                : (() => {
+                    const b = XLSX.utils.book_new();
+                    payload.sheets.forEach(sh => XLSX.utils.book_append_sheet(b, XLSX.utils.aoa_to_sheet(sh.aoa || []), sh.name));
+                    return b;
+                })();
+            XLSX.writeFile(wb, "aidanai-ctas.xlsx", { compression: true });
+            if (window.AppState) window.AppState.actualizarSemaforo('verde');
+        }
+
+        // --- 3. CACHÉ CIFRADO LOCAL EN SEGUNDO PLANO (NO BLOQUEA ONEDRIVE) ---
+        const pinSession = PinSecurity.getSession();
+        if (pinSession && typeof CryptoSystem !== 'undefined' && typeof CryptoSystem.guardarCacheDiferido === 'function') {
+            CryptoSystem.guardarCacheDiferido({
+                movimientos: window.datos,
+                fijos: window.datosfijos || [],
+                config: {
+                    cuentas: window.mapaCuentas || {},
+                    conceptos: window.listaConceptosConfig || [],
+                    beneficiarios: window.listaBeneficiariosConfig || []
+                },
+                fechaGuardado: new Date().toISOString()
+            }, pinSession);
+        }
+
+        // --- 4. ACTUALIZAR UI LOCAL ---
+        if (!_skipEmit && window.UIEvents) window.UIEvents.emitir('datos:actualizados');
+        return true;
+
+    } catch (errorCritico) {
+        exitoGlobal = false;
+        // --- 5. FALLO: BUZÓN DE SALIDA (OFFLINE QUEUE) ---
+        if (filasDelLote && filasDelLote.length > 0) {
+            const buzonAnterior = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
+            filasDelLote.forEach(f => {
+                const idx = buzonAnterior.findIndex(b => (b.id || b.ID) === f.id);
+                if (idx === -1) buzonAnterior.push(f);
+                else buzonAnterior[idx] = f;
+            });
+            localStorage.setItem('aidanai_buzon', JSON.stringify(buzonAnterior));
+            if (typeof notify === 'function') notify("📶 Sin conexión. Guardado offline en espera.", "warning");
+            if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
+            if (!_skipEmit && window.UIEvents) window.UIEvents.emitir('datos:actualizados');
+        } else {
+            if (typeof notify === 'function') notify("⚠️ No se pudo guardar en OneDrive.", "error");
+            if (window.AppState) window.AppState.actualizarSemaforo('rojo');
+        }
+        return false;
+    } finally {
+        // --- 6. LIBERAR MUTEX Y DRENAR COLA COALESCIDA SI LLEGARON CAMBIOS DURANTE LA SUBIDA ---
+        if (window.AppState) {
+            if (exitoGlobal) {
+                window.AppState.setGuardando(false);
+            } else {
+                window.AppState.isSaving = false;
+            }
+        }
+        if (btnModal) btnModal.innerHTML = 'GUARDAR';
+        setTimeout(() => { if (btn) btn.innerHTML = originalText; }, 2000);
+
+        const q = window._saveQueueState;
+        if (q && q.pending) {
+            const nextRows = q.pendingRows.length > 0 ? q.pendingRows.slice() : null;
+            const resolvers = q.pendingResolvers.slice();
+            const nextSkipEmit = q.skipEmit;
+            q.pending = false;
+            q.pendingRows = [];
+            q.pendingResolvers = [];
+            q.skipEmit = true;
+            window.guardarUniversal(nextRows, { skipEmit: nextSkipEmit })
+                .then(r => resolvers.forEach(fn => fn(r)))
+                .catch(() => resolvers.forEach(fn => fn(false)));
+        }
+    }
+}; // <-- Aquí cierra de forma segura e impecable window.guardarUniversal
 
 // ==========================================
 // 🌊 GRÁFICO SANKEY (RÍOS DE DINERO) - [OPTIMIZADO RAM]
@@ -7687,31 +7257,40 @@ function actualizarInfoBackup(hechoHoy) {
 // 📥 FUNCIÓN DE EMERGENCIA: BACKUP LOCAL (CORREGIDO 3 HOJAS)
 // ==========================================
 async function descargarBackupLocal() {
-    if (!window.datos || window.datos.length === 0) {
-        notify("⚠️ No hay datos para descargar", "warning");
-        return;
-    }
-    try {
-        if (window.AppRuntime) await window.AppRuntime.yieldToUI();
-        const payload = window._construirPayloadExcel(_snapshotEstado());
-        const fechaHoy = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-        const fileName = `aidanai_backup_LOCAL_${fechaHoy}.xlsx`;
-        const outBuf = await window._generarBytesExcel(payload);
-        const blob = new Blob([outBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const urlObj = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = urlObj;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(urlObj), 4000);
-        if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
-        notify(`✅ Backup completo (${payload.length} hojas) descargado`, "success");
-    } catch (error) {
-        notify("❌ Error al generar el backup: " + error.message, "error");
-    }
+if (!window.datos || window.datos.length === 0) {
+// ✅ FIX BUG-1: mostrarToast no existe en este app. Usar mostrarNotificacion.
+notify("⚠️ No hay datos para descargar", "warning");
+return;
 }
+try {
+if (window.AppAssets) await window.AppAssets.xlsx();
+if (window.AppRuntime) await window.AppRuntime.yieldToUI();
+// 1. Crear el libro de Excel
+const payload = window._construirPayloadExcel(window.datos || []);
+const fechaHoy = new Date().toISOString().slice(0,10).replace(/-/g, "");
+const fileName = `aidanai_backup_LOCAL_${fechaHoy}.xlsx`;
+const outBuf = await window._serializarExcelRapido(payload);
+if (outBuf) {
+    const blob = new Blob([outBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const a = document.createElement('a');
+    const urlObj = URL.createObjectURL(blob);
+    a.href = urlObj;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(urlObj); }, 1000);
+} else {
+    const wb = window._xlsxBuildAndPackMain.buildWorkbook(payload);
+    XLSX.writeFile(wb, fileName, { compression: true });
+}
+
+if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
+notify("✅ Backup completo (3 hojas) descargado", "success");
+} catch (error) {
+notify("❌ Error al generar el backup: " + error.message, "error");
+}
+}
+
 // ==========================================
 // 🔐 GESTOR DE SEGURIDAD (CONTRASEÑA ROBUSTA)
 // ==========================================
@@ -7743,7 +7322,7 @@ notify('⚠️ Los PINs no coinciden', 'warning');
 if (confirmInput) confirmInput.focus();
 return;
 }
-// 4. Guardar hash PBKDF2 (nunca texto plano)
+// 4. Guardar hash PBKDF2 (skipSave evita una doble subida a OneDrive; se sube abajo una sola vez)
 notify('🔒 Actualizando PIN...', 'loading');
 await PinSecurity.guardarNuevo(newVal, { skipSave: true });
 // 5. Actualizar sesión activa
@@ -7920,8 +7499,7 @@ contenedor.innerHTML = htmlFinal;
 // Función auxiliar para borrar
 window.borrarRecurrente = async function(id) {
 if(!confirm("¿Eliminar esta regla fija para siempre?")) return;
-window.datosfijos = window.datosfijos.filter(r => String(r.id) !== String(id));
-if (window.Tombstones) window.Tombstones.mark('fijos', id);
+window.datosfijos = window.datosfijos.filter(r => r.id !== id);
 await guardarUniversal();
 cargarVistafijos();
 }
@@ -8304,7 +7882,7 @@ window.agregarDesdeRecurrente = async function(idRecurrente, fechaPrevista) {
 
     const fechaAnterior = regla.fechaProx;
     try {
-        // Avanzamos la fecha ANTES de guardar para subir movimientos + regla en una sola operación
+        // Avanzamos la fecha ANTES de guardar para subir movimientos + regla en 1 ÚNICA subida a OneDrive (antes subía 2 veces)
         if (typeof calcularSiguienteFecha === 'function') {
             regla.fechaProx = calcularSiguienteFecha(regla.fechaProx, regla.frecuencia, regla.diasSemana);
         }
@@ -8550,9 +8128,16 @@ if(window.AppState) window.AppState.actualizarSemaforo('rojo');
 });
 window.addEventListener('online', () => {
 notify('📶 Conexión restaurada', 'success');
-if (window.AppState) {
-    window.AppState.actualizarSemaforo(window.AppState.hayPendientes() ? 'amarillo' : 'verde');
-}
+if (window.AppState) window.AppState.actualizarSemaforo('verde');
+try {
+    const pendientes = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
+    if (pendientes.length > 0 && window.modoNube && typeof window.guardarUniversal === 'function') {
+        notify('☁️ Sincronizando ' + pendientes.length + ' pendientes...', 'loading');
+        window.guardarUniversal(pendientes).then((ok) => {
+            if (ok) notify('✅ Pendientes sincronizados con OneDrive', 'success');
+        }).catch(() => {});
+    }
+} catch (_) { /* noop */ }
 });
 // ─────────────────────────────────────────────────────────────
 // 6. TECLADO VIRTUAL — Ajustar viewport cuando aparece
@@ -8942,8 +8527,8 @@ if(typeof vibrar === 'function') vibrar('tecla');
 };
 window.salirAppSeguro = async function() {
 // 1. Comprobamos si hay algún proceso guardando datos
-if (window.AppState && (window.AppState.isSaving === true || window.AppState.estadoSemaforo === 'naranja' || window.AppState.hayPendientes())) {
-notify("⚠️ Hay cambios pendientes de subir a la nube. Espera al semáforo verde para salir.", "warning");
+if (window.AppState.isSaving === true || window.AppState.estadoSemaforo === 'naranja') {
+notify("⚠️ Guardando en la nube. Espera al semáforo verde para salir.", "warning");
 return;
 }
 // 2. Pedimos confirmación al usuario
@@ -8957,8 +8542,8 @@ if (!confirmacion) return;
 try {
 // Limpiamos la memoria temporal del navegador por privacidad
 sessionStorage.clear();
-if (typeof oneDrive !== 'undefined' && typeof oneDrive._clearTokenCache === 'function') {
-    oneDrive._clearTokenCache();
+if (typeof oneDrive !== 'undefined') {
+    if (typeof oneDrive._clearTokenCache === 'function') oneDrive._clearTokenCache();
 }
 if (typeof oneDrive !== 'undefined' && oneDrive.msalInstance) {
 // Usamos Redirect en lugar de Popup para garantizar que Chrome/Safari no lo bloqueen
@@ -10543,15 +10128,15 @@ window.guardarPosicion = async function() {
 
     window.cerrarModalCartera();
 
-    // 6. Actualizar UI y guardar en nube
+    // 6. Actualizar UI una sola vez y guardar en nube (skipEmit evita doble repintado)
     window.calcularValoresCartera();
     window.renderizarCartera();
     if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
 
-    if (window.Tombstones && posicion && posicion.id) window.Tombstones.clear('cartera', posicion.id);
     if (typeof window.guardarUniversal === 'function') {
         await window.guardarUniversal(undefined, { skipEmit: true });
     }
+
     window.mostrarToast(`Posición ${ticker} guardada`, "success");
     if ("vibrate" in navigator) navigator.vibrate(40);
 };
@@ -10559,8 +10144,7 @@ window.guardarPosicion = async function() {
 window.borrarPosicion = async function(id) {
   const confirmado = await window.pedirConfirmacion('¿Eliminar posición?', 'Se borrará de tu cartera y del Excel.', '🗑️');
   if (!confirmado) return;
-  window.datosCartera = (window.datosCartera || []).filter(p => String(p.id) !== String(id));
-  if (window.Tombstones) window.Tombstones.mark('cartera', id);
+  window.datosCartera = (window.datosCartera || []).filter(p => p.id !== id);
   window.calcularValoresCartera();
   window.renderizarCartera();
   window.cerrarModalCartera();
