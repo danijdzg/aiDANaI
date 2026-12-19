@@ -68,8 +68,16 @@
                 const script = document.createElement('script');
                 script.src = urls[name];
                 script.async = true;
-                script.onload = () => resolve(globalName ? window[globalName] : true);
+                // Timeout: si el CDN queda colgado sin disparar error, la promesa
+                // se rechaza y se limpia para poder reintentar la carga.
+                const temporizador = setTimeout(() => {
+                    delete promises[name];
+                    script.remove();
+                    reject(new Error('Tiempo de espera agotado al cargar ' + name));
+                }, 20000);
+                script.onload = () => { clearTimeout(temporizador); resolve(globalName ? window[globalName] : true); };
                 script.onerror = () => {
+                    clearTimeout(temporizador);
                     delete promises[name];
                     reject(new Error('No se pudo cargar ' + name));
                 };
@@ -85,6 +93,21 @@
             url: (name) => urls[name]
         };
     })();
+    // fetch con timeout: aborta si la red queda colgada. Respeta una señal
+    // externa si el llamador ya trae la suya. No cambia la semántica de fetch.
+    window.fetchWithTimeout = function(url, opciones, timeoutMs) {
+        const opts = Object.assign({}, opciones || {});
+        const limite = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 30000;
+        if (typeof AbortController === 'undefined') return fetch(url, opts);
+        const controller = new AbortController();
+        const temporizador = setTimeout(() => controller.abort(), limite);
+        if (opts.signal) {
+            if (opts.signal.aborted) controller.abort();
+            else opts.signal.addEventListener('abort', () => controller.abort(), { once: true });
+        }
+        opts.signal = controller.signal;
+        return fetch(url, opts).finally(() => clearTimeout(temporizador));
+    };
     // Helper compartido: recomprime un ZIP/XLSX STORE usando CompressionStream('deflate-raw') nativo.
     // ~3x más pequeño que SheetJS compression:true y ~9x más pequeño que sin comprimir, en solo ~15ms.
     const _repackZipSource = `
@@ -1029,6 +1052,10 @@ button:active:not(:disabled), .btn:active:not(:disabled) {
 }
 .input-label-mini { font-size: 9px; color: var(--theme-color); font-weight: 700; text-transform: uppercase; margin-bottom: 4px; opacity: 0.8; }
 .input-field-cockpit { background: transparent; border: none; color: #fff; width: 100%; font-size: 15px; font-weight: 600; outline: none; font-family: 'Inter', sans-serif; padding: 0; }
+/* En móvil, 16px en campos editables evita el zoom automático de iOS al enfocar. */
+@media (max-width: 768px) {
+    .input-field-cockpit, .filter-input, #modal-cartera-pos input, #modal-cartera-pos select { font-size: 16px !important; }
+}
 .span-2-cols { grid-column: span 2; }
 .only-traspaso { display: none; }
 #modal-manual[data-mode="traspaso"] .only-traspaso { display: flex; }
@@ -1197,7 +1224,7 @@ select:focus > option:checked { background: var(--theme-color) !important; color
         max-height: calc(100dvh - 140px) !important; overflow-y: auto !important;
     }
     #modal-cartera-pos .precio-input-wrap { width: 100% !important; margin: 0 !important; padding: 6px 10px !important; }
-    #modal-cartera-pos input, #modal-cartera-pos select { font-size: 14px !important; max-width: 100% !important; box-sizing: border-box !important; padding: 4px 0 !important; }
+    #modal-cartera-pos input, #modal-cartera-pos select { font-size: 16px !important; max-width: 100% !important; box-sizing: border-box !important; padding: 4px 0 !important; }
     #modal-cartera-pos .precio-input-wrap input { font-size: 18px !important; }
     #modal-cartera-pos label { font-size: 8px !important; margin-bottom: 2px !important; }
     #modal-cartera-pos .cockpit-header { height: 44px !important; padding: 0 12px !important; }
@@ -2703,6 +2730,10 @@ window.FinanceModel = (function() {
         return (valor === undefined || valor === null || valor === '') ? fallback : valor;
     }
 
+    // Contrato: parseMoney SIEMPRE devuelve un número finito (0 si la entrada
+    // no es válida). Los llamadores hacen aritmética directa con el resultado,
+    // así que devolver NaN propagaría NaN a saldos y gráficos. La validación
+    // de formularios detecta el 0 y avisa al usuario.
     function parseMoney(valor) {
         if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
         if (valor === null || valor === undefined) return 0;
@@ -2714,43 +2745,93 @@ window.FinanceModel = (function() {
 
         if (!raw) return 0;
 
-        let negativo = /^\s*\(.*\)\s*$/.test(raw) || raw.includes('-');
-        raw = raw.replace(/[()]/g, '');
-        raw = raw.replace(/[^\d.,+\-]/g, '');
-        raw = raw.replace(/[+\-]/g, '');
-        if (!raw) return 0;
+        // Negativo entre paréntesis: (1.234,56)
+        let negativo = false;
+        if (/^\(.*\)$/.test(raw)) {
+            negativo = true;
+            raw = raw.slice(1, -1).trim();
+        }
+        // Sufijo de moneda habitual en la UI ("12,50 €")
+        raw = raw.replace(/\s*(€|EUR)$/i, '').trim();
 
-        const coma = raw.lastIndexOf(',');
-        const punto = raw.lastIndexOf('.');
-        let normalizado = raw;
+        // Notación científica: 1e-8, 1,5e3 (antes "1e-8" se leía como -18)
+        if (/^[+-]?\d+([.,]\d+)?[eE][+-]?\d+$/.test(raw)) {
+            const cientifico = Number(raw.replace(',', '.'));
+            if (!Number.isFinite(cientifico)) return 0;
+            return negativo ? -Math.abs(cientifico) : cientifico;
+        }
 
-        if (coma !== -1 && punto !== -1) {
-            const separadorDecimal = coma > punto ? ',' : '.';
-            const separadorMiles = separadorDecimal === ',' ? '.' : ',';
-            normalizado = raw
-                .replace(new RegExp('\\' + separadorMiles, 'g'), '')
-                .replace(separadorDecimal, '.');
-        } else if (coma !== -1) {
+        // Signo solo al principio; cualquier letra o signo interno invalida.
+        if (/^[+-]/.test(raw)) {
+            negativo = negativo || raw[0] === '-';
+            raw = raw.slice(1).trim();
+        }
+        // Espacios solo como separador de miles con grupos de 3: "1 234,56"
+        if (raw.includes(' ')) {
+            if (!/^\d{1,3}( \d{3})+([.,]\d+)?$/.test(raw)) return 0;
+            raw = raw.replace(/ /g, '');
+        }
+        if (!/^\d+([.,]\d+)*$/.test(raw)) return 0;
+
+        const gruposMilesValidos = (parteEntera, separador) => {
+            const grupos = parteEntera.split(separador);
+            return grupos[0].length >= 1 && grupos[0].length <= 3 &&
+                grupos.slice(1).every(g => g.length === 3);
+        };
+
+        const hayComa = raw.includes(',');
+        const hayPunto = raw.includes('.');
+        let normalizado = null;
+
+        if (hayComa && hayPunto) {
+            // El último separador es el decimal: 1.234,56 y 1,234.56
+            const sepDecimal = raw.lastIndexOf(',') > raw.lastIndexOf('.') ? ',' : '.';
+            const sepMiles = sepDecimal === ',' ? '.' : ',';
+            const corte = raw.lastIndexOf(sepDecimal);
+            const entero = raw.slice(0, corte);
+            const decimales = raw.slice(corte + 1);
+            if (!gruposMilesValidos(entero, sepMiles)) return 0;
+            normalizado = entero.split(sepMiles).join('') + '.' + decimales;
+        } else if (hayComa) {
             const partes = raw.split(',');
-            const decimales = partes[partes.length - 1] || '';
-            const entero = partes.slice(0, -1).join('');
-            const pareceMiles = partes.length > 2 || (decimales.length === 3 && entero !== '0' && entero.length <= 3);
-            if (pareceMiles) {
-                normalizado = raw.replace(/,/g, '');
+            if (partes.length === 2) {
+                // Coma única = decimal en es-ES: "1,234" es 1.234, no 1234.
+                normalizado = partes[0] + '.' + partes[1];
+            } else if (gruposMilesValidos(raw, ',')) {
+                normalizado = raw.replace(/,/g, ''); // 1,234,567
             } else {
-                normalizado = raw.replace(',', '.');
+                return 0; // p. ej. "12,34,56"
             }
-        } else if (punto !== -1) {
+        } else if (hayPunto) {
             const partes = raw.split('.');
-            const decimales = partes[partes.length - 1] || '';
-            const entero = partes.slice(0, -1).join('');
-            const pareceMiles = partes.length > 2 || (decimales.length === 3 && entero !== '0' && entero.length <= 3);
-            normalizado = pareceMiles ? raw.replace(/\./g, '') : raw;
+            if (partes.length > 2) {
+                if (!gruposMilesValidos(raw, '.')) return 0;
+                normalizado = raw.replace(/\./g, ''); // 1.234.567
+            } else if (partes[1].length === 3 && partes[0] !== '0' && partes[0].length <= 3) {
+                normalizado = partes.join(''); // punto de miles es-ES: 1.234 = 1234
+            } else {
+                normalizado = raw; // decimal: 12.5, 0.00000001
+            }
+        } else {
+            normalizado = raw;
         }
 
         const numero = Number(normalizado);
         if (!Number.isFinite(numero)) return 0;
         return negativo ? -Math.abs(numero) : numero;
+    }
+
+    // Cantidades cripto: decimal estricto con punto o coma única y notación
+    // científica. Sin heurística de miles: "1,234" BTC es 1.234, nunca 1234.
+    // Mismo contrato que parseMoney: 0 si no es válida.
+    function parseCantidad(valor) {
+        if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
+        if (valor === null || valor === undefined) return 0;
+        const raw = String(valor).trim().replace(/\u00A0/g, '').replace(/[−–—]/g, '-');
+        if (!raw) return 0;
+        if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$/.test(raw)) return 0;
+        const numero = Number(raw.replace(',', '.'));
+        return Number.isFinite(numero) ? numero : 0;
     }
 
     function redondearDinero(valor) {
@@ -2770,6 +2851,14 @@ window.FinanceModel = (function() {
         if (fallback === null) return null;
         const fecha = fallback instanceof Date ? new Date(fallback) : new Date(fallback || Date.now());
         return isNaN(fecha.getTime()) ? new Date() : fecha;
+    }
+
+    // Construye la fecha solo si día/mes/año existen de verdad (31/02 no
+    // debe convertirse en 03/03 por desbordamiento de Date).
+    function fechaSiValida(anio, mes, dia) {
+        const fecha = new Date(anio, mes - 1, dia);
+        const valida = fecha.getFullYear() === anio && fecha.getMonth() === mes - 1 && fecha.getDate() === dia;
+        return valida ? fecha : null;
     }
 
     function parseFecha(valor, fallback = new Date()) {
@@ -2795,26 +2884,26 @@ window.FinanceModel = (function() {
 
         let match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
         if (match) {
-            const fecha = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-            return isNaN(fecha.getTime()) ? fechaFallback(fallback) : fecha;
+            return fechaSiValida(Number(match[1]), Number(match[2]), Number(match[3])) || fechaFallback(fallback);
         }
         if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(raw)) {
+            const partesIso = raw.slice(0, 10).split('-').map(Number);
+            if (!fechaSiValida(partesIso[0], partesIso[1], partesIso[2])) return fechaFallback(fallback);
             const fechaIsoUtc = new Date(raw);
             if (!isNaN(fechaIsoUtc.getTime())) {
                 return new Date(fechaIsoUtc.getFullYear(), fechaIsoUtc.getMonth(), fechaIsoUtc.getDate());
             }
+            return fechaFallback(fallback);
         }
         match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
         if (match) {
-            const fecha = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-            return isNaN(fecha.getTime()) ? fechaFallback(fallback) : fecha;
+            return fechaSiValida(Number(match[1]), Number(match[2]), Number(match[3])) || fechaFallback(fallback);
         }
 
         match = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
         if (match) {
             const year = Number(match[3].length === 2 ? `20${match[3]}` : match[3]);
-            const fecha = new Date(year, Number(match[2]) - 1, Number(match[1]));
-            return isNaN(fecha.getTime()) ? fechaFallback(fallback) : fecha;
+            return fechaSiValida(year, Number(match[2]), Number(match[1])) || fechaFallback(fallback);
         }
 
         const fechaLibre = new Date(raw);
@@ -2912,7 +3001,7 @@ window.FinanceModel = (function() {
             nombre: String(pos?.nombre || '').trim(),
             tipo,
             cuenta: limpiarTexto(pos?.cuenta),
-            cantidad: esCripto ? parseMoney(pos?.cantidad) : 1,
+            cantidad: esCripto ? parseCantidad(pos?.cantidad) : 1,
             precioCompra: parseMoney(pos?.precioCompra),
             precioActual: parseMoney(pos?.precioActual),
             fechaCompra: pos?.fechaCompra || '',
@@ -2957,7 +3046,7 @@ window.FinanceModel = (function() {
     }
 
     function getCantidadCartera(pos) {
-        return esCriptoCartera(pos) ? parseMoney(pos?.cantidad) : 1;
+        return esCriptoCartera(pos) ? parseCantidad(pos?.cantidad) : 1;
     }
 
     function getCostePosicionCartera(pos) {
@@ -3102,6 +3191,7 @@ window.FinanceModel = (function() {
 
     return {
         parseMoney,
+        parseCantidad,
         redondearDinero,
         sumarDinero,
         parseFecha,
@@ -3141,6 +3231,7 @@ window.CARTERA_TIPOS = window.FinanceModel.cartera.tipos;
 window.normalizarTipoCartera = tipo => window.FinanceModel.cartera.normalizarTipo(tipo);
 window.getMetaTipoCartera = tipo => window.FinanceModel.cartera.getMetaTipo(tipo);
 window.parseNumeroCartera = valor => window.FinanceModel.parseMoney(valor);
+window.parseCantidadCartera = valor => window.FinanceModel.parseCantidad(valor);
 window.esCriptoCartera = pos => window.FinanceModel.cartera.esCripto(pos);
 window.esBTCCartera = pos => window.FinanceModel.cartera.esBTC(pos);
 window.getCantidadCartera = pos => window.FinanceModel.cartera.getCantidad(pos);
@@ -3772,21 +3863,22 @@ const PinSecurity = (() => {
             guardarUniversal();
         }
     }
+    // Solo se acepta un hash SHA-256 (64 hex). Sin PIN guardado, o con un
+    // valor que no sea un hash (p. ej. un PIN en claro escrito a mano en el
+    // Excel), la app se considera virgen: entra sin PIN conocido y pide
+    // crear uno en Ajustes. Nunca se acepta un PIN por defecto ni en claro.
+    function _storedEsHash(stored) {
+        return typeof stored === 'string' && /^[0-9a-f]{64}$/i.test(stored.trim());
+    }
     async function verificar(pin) {
         const stored = localStorage.getItem(STORAGE_KEY);
-        if (!stored) return pin === '1234'; 
-        // 🛟 SALVAVIDAS: Si has puesto tu PIN normal a mano en el Excel, 
-        // la app lo reconoce, te deja entrar y lo encripta para la próxima vez.
-        if (stored === pin) {
-            await guardarNuevo(pin);
-            return true;
-        }
-        return (await _hash(pin)) === stored;
+        if (!_storedEsHash(stored)) return false;
+        return (await _hash(pin)) === stored.trim().toLowerCase();
     }
     function setSession(pin) { sessionPin = pin; }
     function getSession() { return sessionPin; }
     function esVirgen() {
-        return !localStorage.getItem(STORAGE_KEY);
+        return !_storedEsHash(localStorage.getItem(STORAGE_KEY));
     }
     return { guardarNuevo, verificar, setSession, getSession, esVirgen, hashear: _hash };
 })();
@@ -4257,9 +4349,9 @@ const cached = localStorage.getItem("aidanai_file_id");
 if(cached) { this.fileId = cached; return cached; }
 const token = await this.getToken();
 // Busca aidanai-ctas.xlsx en la raíz
-const res = await fetch("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx", {
+const res = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx", {
 headers: { Authorization: `Bearer ${token}` }
-});
+}, 30000);
 if (res.ok) {
 const data = await res.json();
 this.fileId = data.id;
@@ -4280,8 +4372,8 @@ if(window.mostrarEstado) notify("📥 Leyendo nube (Modo Binario)...", "loading"
 const token = await this.getToken();
 let id = await this.getFileId();
 let [resMeta, resContent] = await Promise.all([
-fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }),
-fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } })
+window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }, 30000),
+window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } }, 60000)
 ]);
 // Si el ID cacheado falla, buscamos el archivo nuevo
 if (resContent.status === 404) {
@@ -4289,8 +4381,8 @@ localStorage.removeItem("aidanai_file_id");
 this.fileId = null;
 id = await this.getFileId();
 const retryRes = await Promise.all([
-fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }),
-fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } })
+window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }, 30000),
+window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } }, 60000)
 ]);
 resMeta = retryRes[0];
 resContent = retryRes[1];
@@ -4371,9 +4463,9 @@ try {
     } else {
         // Fallback excepcional si Graph omitió eTag en cabecera y cuerpo
         try {
-            const metaRes = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, {
+            const metaRes = await window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, {
                 headers: { Authorization: `Bearer ${token}` }
-            });
+            }, 30000);
             if (metaRes.ok) { const m = await metaRes.json(); this.lastETag = m.eTag || null; }
         } catch (e) { window.AppLog && AppLog.warn('oneDrive.saveFile:etag', e); }
     }
@@ -4402,7 +4494,7 @@ throw e; // Propagar para que el llamador pueda reaccionar
 // --- 6. CREAR ARCHIVO NUEVO EN ONEDRIVE ---
 async createFile(fileName, blob) {
 const token = await this.getToken();
-const response = await fetch(
+const response = await window.fetchWithTimeout(
 `https://graph.microsoft.com/v1.0/me/drive/root:/${fileName}:/content`,
 {
 method: 'PUT',
@@ -4411,7 +4503,7 @@ headers: {
 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 },
 body: blob
-}
+}, 60000
 );
 if (!response.ok) throw new Error("Error al crear archivo");
 const data = await response.json();
@@ -4548,16 +4640,16 @@ const fileId = await oneDrive.getFileId();
 let folderId = oneDrive.backupFolderId || localStorage.getItem('aidanai_backup_folder_id');
 const resolverCarpetaBackup = async () => {
     const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
-    const resSearch = await fetch(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } });
+    const resSearch = await window.fetchWithTimeout(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } }, 30000);
     const dataSearch = await resSearch.json();
     if (dataSearch.value && dataSearch.value.length > 0) {
         return dataSearch.value[0].id;
     }
-    const resNew = await fetch("https://graph.microsoft.com/v1.0/me/drive/root/children", {
+    const resNew = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root/children", {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ "name": "AIDANAI_SEGURIDAD", "folder": {} })
-    });
+    }, 30000);
     const dataNew = await resNew.json();
     return dataNew.id;
 };
@@ -4568,11 +4660,11 @@ if (!folderId) {
 }
 const fechaHora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const urlCopy = `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/copy`;
-let resCopy = await fetch(urlCopy, {
+let resCopy = await window.fetchWithTimeout(urlCopy, {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
-});
+}, 30000);
 if (resCopy.status === 404) {
     // La carpeta cacheada pudo borrarse manualmente: la resolvemos y reintentamos una vez
     localStorage.removeItem('aidanai_backup_folder_id');
@@ -4580,11 +4672,11 @@ if (resCopy.status === 404) {
     folderId = await resolverCarpetaBackup();
     oneDrive.backupFolderId = folderId;
     if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
-    resCopy = await fetch(urlCopy, {
+    resCopy = await window.fetchWithTimeout(urlCopy, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
-    });
+    }, 30000);
 }
 if (!resCopy.ok && resCopy.status !== 202) throw new Error('Error copiando backup (' + resCopy.status + ')');
 if(forzarManual) notify("✅ Backup creado en OneDrive", "success");
@@ -4646,9 +4738,9 @@ async function cargarDesdeNube(esSilencioso = false) {
         if (esSilencioso && oneDrive.lastETag) {
             const token = await oneDrive.getToken();
             const id = await oneDrive.getFileId();
-            const resMeta = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { 
-                headers: { Authorization: `Bearer ${token}` } 
-            });
+            const resMeta = await window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, {
+                headers: { Authorization: `Bearer ${token}` }
+            }, 30000);
             if (resMeta.ok) {
                 const metaJson = await resMeta.json();
                 if (metaJson.eTag && metaJson.eTag === oneDrive.lastETag) {
@@ -5481,42 +5573,110 @@ window.cerrarModal = cerrarModal;
 // ==========================================
 // 🛡️ GUARDAR MOVIMIENTO (GRABACIÓN DIRECTA EN LA NUBE - ESTILO INDEXXX)
 // ==========================================
+// Identifica la pata hermana de un traspaso de forma inequívoca: mismo ts,
+// cuenta hermana, importe opuesto (tolerancia de 1 céntimo) y descripción
+// recíproca (">> A: X | texto" <-> "<< DE: Y | texto"). Devuelve todas las
+// candidatas para que el llamador aborte si hay más de una, en vez de
+// borrar patas de otro traspaso del mismo día.
+window.seleccionarHermanaTraspaso = function(mov, lista) {
+    const desc = String((mov && (mov.descripcion || mov.detalle)) || '');
+    let cuentaHermana = '';
+    let prefijoReciproco = '';
+    if (desc.includes('>> A:')) {
+        cuentaHermana = desc.split('>> A:')[1].split('|')[0].trim();
+        prefijoReciproco = '<< DE: ' + String(mov.cuenta || '').trim();
+    } else if (desc.includes('<< DE:')) {
+        cuentaHermana = desc.split('<< DE:')[1].split('|')[0].trim();
+        prefijoReciproco = '>> A: ' + String(mov.cuenta || '').trim();
+    }
+    if (!cuentaHermana) return { cuentaHermana: '', candidatas: [] };
+    const textoPropio = desc.includes('|') ? desc.split('|').slice(1).join('|').trim().toUpperCase() : '';
+    const candidatas = (lista || []).filter(m => {
+        if (!m || String(m.id) === String(mov.id)) return false;
+        const esTraspaso = m.tipo === 'traspaso' || String(m.concepto || '').toUpperCase().includes('TRASPASO');
+        if (!esTraspaso) return false;
+        if (Number(m.ts) !== Number(mov.ts)) return false;
+        if (String(m.cuenta || '').trim().toUpperCase() !== cuentaHermana.toUpperCase()) return false;
+        if (Math.abs(Number(m.importe) + Number(mov.importe)) > 0.011) return false;
+        const descHermana = String(m.descripcion || m.detalle || '');
+        if (!descHermana.toUpperCase().includes(prefijoReciproco.toUpperCase())) return false;
+        const textoHermana = descHermana.includes('|') ? descHermana.split('|').slice(1).join('|').trim().toUpperCase() : '';
+        return textoHermana === textoPropio;
+    });
+    return { cuentaHermana, candidatas };
+};
+
 window.guardarManual = async function() {
 if (document.getElementById('btn-modal-action').disabled) return;
-// ========== VALIDACIÓN VISUAL ==========
+// ========== VALIDACIÓN VISUAL (antes de bloquear el botón) ==========
 const inputImporte = document.getElementById('m-cantidad');
 const inputConcepto = document.getElementById('m-concepto');
-let hayErrorVisual = false;
+const inputFecha = document.getElementById('m-fecha');
+const inputCuenta = document.getElementById('m-cuenta');
+const inputDestino = document.getElementById('m-cuenta-destino');
+const erroresValidacion = [];
 
-const dispararErrorVisual = (input) => {
+const dispararErrorVisual = (input, mensaje) => {
     if (!input) return;
     input.classList.remove('input-error-shake');
     void input.offsetWidth; // fuerza reflow para reiniciar animación
     input.classList.add('input-error-shake');
-    input.addEventListener('input', function clearError() {
+    const clearError = () => {
         input.classList.remove('input-error-shake');
         input.removeEventListener('input', clearError);
-    }, { once: true });
-    hayErrorVisual = true;
+        input.removeEventListener('change', clearError);
+    };
+    input.addEventListener('input', clearError);
+    input.addEventListener('change', clearError);
+    erroresValidacion.push({ input, mensaje });
+};
+
+const modoActualTemp = window.modoTransaccionActual || 'gasto';
+const valorSelectValido = (el) => {
+    const v = el ? String(el.value || '').trim() : '';
+    return (v && v !== 'Cargando...' && v !== 'Selecciona...') ? v : '';
 };
 
 // Validar importe
 const importeVal = inputImporte ? inputImporte.value.trim() : '';
 if (!importeVal || window.FinanceModel.parseMoney(importeVal) === 0) {
-    dispararErrorVisual(inputImporte);
+    dispararErrorVisual(inputImporte, 'Falta un importe válido');
+}
+
+// Validar fecha (obligatoria y existente en el calendario)
+const fechaVal = inputFecha ? inputFecha.value : '';
+const fechaParseada = fechaVal ? window.FinanceModel.parseFecha(fechaVal, null) : null;
+if (!fechaVal || !fechaParseada || window.FinanceModel.fechaISO(fechaParseada) !== fechaVal) {
+    dispararErrorVisual(inputFecha, 'Falta una fecha válida');
+}
+
+// Validar cuenta origen
+const cuentaVal = valorSelectValido(inputCuenta);
+if (!cuentaVal) {
+    dispararErrorVisual(inputCuenta, 'Falta la cuenta');
 }
 
 // Validar concepto solo si NO es traspaso
-const modoActualTemp = window.modoTransaccionActual || 'gasto';
 if (modoActualTemp !== 'traspaso') {
     const conceptoVal = inputConcepto ? inputConcepto.value : '';
     if (!conceptoVal) {
-        dispararErrorVisual(inputConcepto);
+        dispararErrorVisual(inputConcepto, 'Falta el concepto');
     }
 }
 
-if (hayErrorVisual) {
-    window.mostrarToast("Rellena los campos en rojo", "warning");
+// Validar destino y origen distinto en traspasos
+if (modoActualTemp === 'traspaso') {
+    const destinoVal = valorSelectValido(inputDestino);
+    if (!destinoVal) {
+        dispararErrorVisual(inputDestino, 'Selecciona la cuenta destino');
+    } else if (cuentaVal && destinoVal === cuentaVal) {
+        dispararErrorVisual(inputDestino, 'Origen y destino no pueden ser la misma cuenta');
+    }
+}
+
+if (erroresValidacion.length > 0) {
+    window.mostrarToast(erroresValidacion[0].mensaje, "warning");
+    try { erroresValidacion[0].input.focus(); } catch (e) { /* foco no disponible */ }
     return;
 }
 // ========== FIN VALIDACIÓN VISUAL ==========
@@ -5620,18 +5780,13 @@ else {
         const movOriginal = window.datos.find(m => String(m.id) === String(idExistente));
         const idsBorrados = [String(idExistente)];
         if (movOriginal && (movOriginal.tipo === 'traspaso' || (movOriginal.concepto && movOriginal.concepto.toUpperCase().includes('TRASPASO')))) {
-            const desc = movOriginal.descripcion || '';
-            let cuentaHermana = '';
-            if (desc.includes('>> A:')) cuentaHermana = desc.split('>> A:')[1].split('|')[0].trim();
-            else if (desc.includes('<< DE:')) cuentaHermana = desc.split('<< DE:')[1].split('|')[0].trim();
-            window.datos = window.datos.filter(m => {
-                if (String(m.id) === String(idExistente)) return false;
-                if (m.tipo === 'traspaso' && m.ts === movOriginal.ts && m.cuenta === cuentaHermana) {
-                    idsBorrados.push(String(m.id));
-                    return false;
-                }
-                return true;
-            });
+            const { candidatas } = window.seleccionarHermanaTraspaso(movOriginal, window.datos);
+            if (candidatas.length > 1) {
+                // Ambiguo: no se toca nada para no borrar la pata de otro traspaso.
+                throw new Error('Hay varios traspasos iguales ese día y no puedo saber cuál es la otra pata. Edítalos desde el Excel o cambia la descripción para distinguirlos.');
+            }
+            if (candidatas.length === 1) idsBorrados.push(String(candidatas[0].id));
+            window.datos = window.datos.filter(m => !idsBorrados.includes(String(m.id)));
         } else {
             window.datos = window.datos.filter(m => String(m.id) !== String(idExistente));
         }
@@ -5762,6 +5917,15 @@ window.borrarMovimiento = async function(id) {
 // --- NUEVA MEDIDA 1: EL TOQUE MÁGICO (Vibración al instante) ---
 try { if (navigator.vibrate) navigator.vibrate(40); } catch(e){ /* vibración no soportada: ignorar a propósito */ }
 // -------------------------------------------------------------
+// 0. Si es traspaso y la pata hermana es ambigua, abortar sin borrar nada
+const movPrevio = window.datos.find(m => String(m.id) === String(id));
+if (movPrevio && (movPrevio.tipo === 'traspaso' || (movPrevio.concepto && movPrevio.concepto.toUpperCase().includes('TRASPASO')))) {
+    const { candidatas } = window.seleccionarHermanaTraspaso(movPrevio, window.datos);
+    if (candidatas.length > 1) {
+        notify('⚠️ Hay varios traspasos iguales ese día y no puedo saber cuál es la otra pata. No se ha borrado nada.', 'warning');
+        return;
+    }
+}
 // 1. Confirmación de seguridad
 const confirmado = await window.pedirConfirmacion(
         '¿Eliminar movimiento?',
@@ -5782,18 +5946,10 @@ const longitudAntes = window.datos.length;
 const movABorrar = window.datos.find(m => String(m.id) === String(id));
 const idsABorrar = [String(id)];
 if (movABorrar && (movABorrar.tipo === 'traspaso' || (movABorrar.concepto && movABorrar.concepto.toUpperCase().includes('TRASPASO')))) {
-    const descB = movABorrar.descripcion || movABorrar.detalle || '';
-    let cuentaHermanaB = '';
-    if (descB.includes('>> A:')) cuentaHermanaB = descB.split('>> A:')[1].split('|')[0].trim();
-    else if (descB.includes('<< DE:')) cuentaHermanaB = descB.split('<< DE:')[1].split('|')[0].trim();
-    window.datos = window.datos.filter(m => {
-        if (String(m.id) === String(id)) return false;
-        if (cuentaHermanaB && m.tipo === 'traspaso' && m.ts === movABorrar.ts && m.cuenta === cuentaHermanaB) {
-            idsABorrar.push(String(m.id));
-            return false;
-        }
-        return true;
-    });
+    const { candidatas } = window.seleccionarHermanaTraspaso(movABorrar, window.datos);
+    if (candidatas.length > 1) throw new Error('Traspaso ambiguo: no se ha borrado nada.');
+    if (candidatas.length === 1) idsABorrar.push(String(candidatas[0].id));
+    window.datos = window.datos.filter(m => !idsABorrar.includes(String(m.id)));
 } else {
     window.datos = window.datos.filter(m => String(m.id) !== String(id));
 }
@@ -7640,9 +7796,11 @@ const confirmInput = document.getElementById('sec-confirm-pin');
 const oldVal     = oldInput     ? oldInput.value.trim()     : '';
 const newVal     = newInput     ? newInput.value.trim()     : '';   // FIX 7: trim() para evitar bloqueo por espacio accidental
 const confirmVal = confirmInput ? confirmInput.value.trim() : '';   // FIX 7: ídem
-// 1. Verificar contraseña actual (con PBKDF2, asíncrono)
-notify('🔄 Verificando PIN actual...', 'loading');
-const correcta = await PinSecurity.verificar(oldVal);
+// 1. Verificar contraseña actual. En estado virgen (sin PIN configurado)
+// no hay PIN actual que verificar: se crea el primero directamente.
+const esPrimerPin = PinSecurity.esVirgen();
+notify(esPrimerPin ? '🔄 Creando tu PIN...' : '🔄 Verificando PIN actual...', 'loading');
+const correcta = esPrimerPin ? true : await PinSecurity.verificar(oldVal);
 if (!correcta) {
 notify('❌ El PIN actual no es correcto', 'error');
 if (navigator.vibrate) navigator.vibrate([50, 50, 50]);
@@ -8577,6 +8735,13 @@ if (banner) banner.style.display = 'none';
 // 2. TECLADO PIN VISUAL (Usando window. variables para evitar choques)
 window.pinActualUI = ""; // Cambiado el nombre para evitar el error 9648
 window.mostrarPin = function() {
+    // Sin PIN configurado no se exige ningún PIN conocido: se entra y se
+    // avisa de crear uno en Ajustes.
+    if (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen()) {
+        window.desbloquearApp();
+        setTimeout(() => { if (typeof notify === 'function') notify('⚠️ Aún no tienes PIN. Créalo en Ajustes > Seguridad.', 'warning'); }, 600);
+        return;
+    }
     const pinPad = document.getElementById('pin-pad');
     if (pinPad) pinPad.style.display = 'flex';
     window.pinActualUI = "";
@@ -8584,7 +8749,10 @@ window.mostrarPin = function() {
     const msg = document.getElementById('auth-message');
     if(msg) { msg.innerText = "Introduce PIN"; msg.style.color = "#FFFFFF"; }
 };
+window._pinIntentosFallidos = 0;
+window._pinBloqueadoHasta = 0;
 window.teclaPin = function(num) {
+    if (Date.now() < window._pinBloqueadoHasta) return; // retardo progresivo activo
     if (window.pinActualUI.length < 4) {
         window.pinActualUI += num;
         window.actualizarPuntosPin();
@@ -8623,14 +8791,14 @@ window.actualizarPuntosPin = function() {
 };
 // 3. CONEXIÓN CRIPTOGRÁFICA
 window.verificarPinCriptografico = async function() {
+    if (Date.now() < window._pinBloqueadoHasta) { window.pinActualUI = ""; window.actualizarPuntosPin(); return; }
     let esCorrecto = false;
-    if (typeof PinSecurity === 'undefined') {
-        const pinGuardado = localStorage.getItem('aidanai_pin') || "1234";
-        esCorrecto = (window.pinActualUI === pinGuardado);
-    } else {
+    if (typeof PinSecurity !== 'undefined') {
         esCorrecto = await PinSecurity.verificar(window.pinActualUI);
         if (esCorrecto) {
             PinSecurity.setSession(window.pinActualUI);
+            window._pinIntentosFallidos = 0;
+            window._pinBloqueadoHasta = 0;
         }
     }
     
@@ -8645,8 +8813,12 @@ window.verificarPinCriptografico = async function() {
         }
         
     } else {
+        // Retardo progresivo: 1s, 2s, 4s, 8s... hasta 30s por intento fallido.
+        window._pinIntentosFallidos = (window._pinIntentosFallidos || 0) + 1;
+        const esperaSeg = Math.min(30, Math.pow(2, window._pinIntentosFallidos - 1));
+        window._pinBloqueadoHasta = Date.now() + esperaSeg * 1000;
         const msg = document.getElementById('auth-message');
-        if (msg) { msg.innerText = "❌ PIN INCORRECTO"; msg.style.color = "#ff5252"; }
+        if (msg) { msg.innerText = "❌ PIN INCORRECTO · espera " + esperaSeg + "s"; msg.style.color = "#ff5252"; }
         const pinDots = document.getElementById('pin-dots');
         if (pinDots) {
             pinDots.style.transition = 'transform 0.1s';
@@ -8723,6 +8895,14 @@ setTimeout(() => { this.revisarRecibosProximos(); }, 2000);
 },
 configurarSeguridad: function() {
     if (window._appDesbloqueada) return;
+
+    // Estado virgen: sin PIN configurado se entra directamente (sin PIN
+    // conocido) y se avisa de crear uno en Ajustes > Seguridad.
+    if (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen()) {
+        window.desbloquearApp();
+        setTimeout(() => { if (typeof notify === 'function') notify('⚠️ Aún no tienes PIN. Créalo en Ajustes > Seguridad.', 'warning'); }, 600);
+        return;
+    }
 
     sessionStorage.removeItem('aidanai_bio_key');
     sessionStorage.removeItem('temp_pin_session');
@@ -9161,7 +9341,7 @@ window.precioBTC_EUR_Cache = 0; // Memoria caché para el precio en euros
 // 1. CONEXIÓN API BINANCE (Exclusivo BTC/EUR)
 window.obtenerPrecioBTC = async function() {
     try {
-        const response = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=BTCEUR');
+        const response = await window.fetchWithTimeout('https://api.binance.com/api/v3/ticker/price?symbol=BTCEUR', {}, 10000);
         if (!response.ok) return null; 
         
         const data = await response.json();
@@ -10454,7 +10634,7 @@ window.guardarPosicion = async function() {
     const cuenta = document.getElementById('cartera-cuenta').value;
     const ticker = document.getElementById('cartera-ticker').value.toUpperCase().trim();
     const nombre = document.getElementById('cartera-nombre').value;
-    const cantidad = window.parseNumeroCartera(document.getElementById('cartera-cantidad').value);
+    const cantidad = window.parseCantidadCartera(document.getElementById('cartera-cantidad').value);
     let pCompra = window.parseNumeroCartera(document.getElementById('cartera-precio-compra').value);
     let pActual = window.parseNumeroCartera(document.getElementById('cartera-precio-actual').value);
     const fecha = document.getElementById('cartera-fecha-compra').value;
