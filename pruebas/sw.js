@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v6'; // Versión bumpeada para limpiar caché y cargar correcciones críticas
+const CACHE_NAME = 'aidanai-v9'; // Versión bumpeada para limpiar caché y cargar correcciones críticas
 const CACHE_URLS = [
     './', 
     './index.html', 
