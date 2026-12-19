@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v9'; // Versión bumpeada para limpiar caché y cargar correcciones críticas
+const CACHE_NAME = 'aidanai-v10'; // Versión actualizada: Network-First para HTML + limpieza de caché
 const CACHE_URLS = [
     './', 
     './index.html', 
@@ -39,11 +39,12 @@ self.addEventListener('activate', e => {
     );
 });
 
-// 3. INTERCEPTOR DE RED (Fetch) - MODO VELOCIDAD EXTREMA
+// 3. INTERCEPTOR DE RED (Fetch)
 self.addEventListener('fetch', e => {
-    if (e.request.method !== 'GET') { return; } const url = e.request.url;
-    
-    // 🛑 REGLA 1: Llamadas a la nube NUNCA se cachean (Microsoft y Graph)
+    if (e.request.method !== 'GET') { return; }
+    const url = e.request.url;
+
+    // 🛑 REGLA 1: Llamadas a la nube y precios en tiempo real NUNCA se cachean
     if (
         url.includes('graph.microsoft.com') || 
         url.includes('login.microsoftonline.com') || 
@@ -53,26 +54,57 @@ self.addEventListener('fetch', e => {
         url.includes('api.coingecko.com') || // API de precios crypto
         url.includes('www.alphavantage.co')  // API de precios acciones
     ) {
-        return; // Deja pasar a la red nativamente (datos en tiempo real / auth)
+        return;
     }
-    
-    // 🟢 REGLA 2: Stale-While-Revalidate (La app vuela y se actualiza en la sombra)
+
+    // 🔄 REGLA 2: HTML / navegación -> Network-First (las actualizaciones se ven al instante online)
+    let esHtml = e.request.mode === 'navigate';
+    if (!esHtml) {
+        try {
+            const parsed = new URL(url);
+            const isSameOrigin = parsed.origin === self.location.origin;
+            esHtml = isSameOrigin && (parsed.pathname.endsWith('/index.html') || parsed.pathname.endsWith('/'));
+        } catch (_) {}
+    }
+
+    if (esHtml) {
+        e.respondWith(
+            fetch(e.request).then(networkResponse => {
+                if (url.startsWith('http') && networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
+                    const clone = networkResponse.clone();
+                    caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+                }
+                return networkResponse;
+            }).catch(() =>
+                caches.match(e.request, { ignoreSearch: true }).then(cached =>
+                    cached || caches.match('./index.html', { ignoreSearch: true }).then(fallback =>
+                        fallback || new Response('Sin conexión', {
+                            status: 503,
+                            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                        })
+                    )
+                )
+            )
+        );
+        return;
+    }
+
+    // 🟢 REGLA 3: Recursos estáticos (JS, CSS, fuentes, manifest) -> Stale-While-Revalidate
     e.respondWith(
         caches.match(e.request, { ignoreSearch: true }).then(cachedResponse => {
             const fetchPromise = fetch(e.request).then(networkResponse => {
-                if (e.request.url.startsWith('http') && networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
+                if (url.startsWith('http') && networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
                     const clone = networkResponse.clone();
                     caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
                 }
                 return networkResponse;
             }).catch(() => {
-                // Si falla la red y no hay caché, devolver respuesta offline
-                if (e.request.mode === 'navigate') { return caches.match('./index.html', { ignoreSearch: true }).then(function (r) { return r || new Response('Sin conexión', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }); }); } return new Response('Sin conexión', { 
+                return new Response('Sin conexión', { 
                     status: 503, 
                     headers: { 'Content-Type': 'text/plain; charset=utf-8' }
                 });
             });
-            
+
             // Devuelve la caché de inmediato si existe, si no, espera a la red
             return cachedResponse || fetchPromise;
         })

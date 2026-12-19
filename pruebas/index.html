@@ -3466,7 +3466,8 @@ window.SyncSeguro = (function() {
         const cuentas = {};
         Object.keys((config && config.cuentas) || {}).sort().forEach(nombre => {
             const c = config.cuentas[nombre] || {};
-            // Cuentas sintéticas de cálculo (sin nombre propio) no son config.
+            // Cuentas sintéticas de cálculo (sin nombre propio o marcadas) no son config.
+            if (c.esSintetica) return;
             if (!c.nombre && _txt(c.tipo) === 'SIN CLASIFICAR') return;
             if (!c.nombre && c.tieneCartera) return;
             cuentas[_txt(nombre)] = [_txt(c.tipo), !!c.esInversion];
@@ -5096,8 +5097,9 @@ let folderId = oneDrive.backupFolderId;
 const resolverCarpetaBackup = async () => {
     const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
     const resSearch = await window.fetchWithTimeout(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } }, 30000);
+    if (!resSearch.ok) throw new Error('Error buscando carpeta de backup (' + resSearch.status + ')');
     const dataSearch = await resSearch.json();
-    if (dataSearch.value && dataSearch.value.length > 0) {
+    if (dataSearch.value && dataSearch.value.length > 0 && dataSearch.value[0].id) {
         return dataSearch.value[0].id;
     }
     const resNew = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root/children", {
@@ -5105,7 +5107,9 @@ const resolverCarpetaBackup = async () => {
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ "name": "AIDANAI_SEGURIDAD", "folder": {} })
     }, 30000);
+    if (!resNew.ok) throw new Error('Error creando carpeta de backup (' + resNew.status + ')');
     const dataNew = await resNew.json();
+    if (!dataNew || !dataNew.id) throw new Error('Respuesta inválida al crear carpeta de backup');
     return dataNew.id;
 };
 if (!folderId) {
@@ -6000,6 +6004,10 @@ hasta = window.FinanceModel.fechaISO(ultimoDia);
     aplicarFiltros();
 };
 function abrirModal(esEdicion = false) {
+    if (window._cerrarModalTimer) {
+        clearTimeout(window._cerrarModalTimer);
+        window._cerrarModalTimer = null;
+    }
     const modal = document.getElementById('modal-manual');
     modal.style.display = ''; // ✨ EL FIX: Limpiamos el display en línea oculto
     modal.classList.add('active'); // Ahora el CSS .active volverá a funcionar
@@ -6059,7 +6067,9 @@ if(campoImporte) {
     const sBeneficiarios = new Set();
     if (window.listaConceptosConfig) window.listaConceptosConfig.forEach(c => sConceptos.add(c));
     if (window.listaBeneficiariosConfig) window.listaBeneficiariosConfig.forEach(b => sBeneficiarios.add(b));
-    if (window.mapaCuentas) Object.keys(window.mapaCuentas).forEach(c => sCuentas.add(c));
+    if (window.mapaCuentas) Object.keys(window.mapaCuentas).forEach(c => {
+        if (window.mapaCuentas[c] && !window.mapaCuentas[c].esSintetica) sCuentas.add(c);
+    });
 	// 📌 FILTRAR CUENTAS SEGÚN USUARIO ACTIVO (D / N / DN)
 const cuentasFiltradas = new Set();
 const usuario = window.filtroUsuarioActual || 'todos';
@@ -6125,7 +6135,9 @@ if (chkRecurrente) {
     modal.classList.remove('active');
 
     // 2. Esperamos a que termine la transición CSS antes de ocultarlo del DOM
-    setTimeout(() => {
+    if (window._cerrarModalTimer) clearTimeout(window._cerrarModalTimer);
+    window._cerrarModalTimer = setTimeout(() => {
+        window._cerrarModalTimer = null;
         modal.style.display = 'none';
 
         // 3. Sanitización Defensiva: Limpiamos los campos críticos
@@ -6608,12 +6620,12 @@ m.saldo = saldosTemporales[cta];
 // 4. Guardamos los saldos finales en la Configuración Global (Para el Patrimonio)
 Object.keys(saldosTemporales).forEach(cta => {
 if (!window.mapaCuentas[cta]) {
-// CAMBIO: Si la cuenta es nueva, la marcamos como SIN CLASIFICAR para que destaque
-window.mapaCuentas[cta] = { tipo: 'SIN CLASIFICAR', esInversion: false };
+// CAMBIO: Cuenta sintética de cálculo — no se reescribe a la hoja Configuracion del Excel
+window.mapaCuentas[cta] = { tipo: 'SIN CLASIFICAR', esInversion: false, esSintetica: true };
 }
 window.mapaCuentas[cta].saldoActual = saldosTemporales[cta];
 });
-// 4b. MÓDULO CARTERA: Patrimonio siempre a coste; mercado queda como plusvalía latente
+// 4b. MÓDULO CARTERA: calcula métricas/plusvalía sin sobrescribir el saldo de movimientos (conserva liquidez)
 if (typeof window.calcularValoresCartera === 'function') window.calcularValoresCartera();
 // 4c. Actualizar plusvalía visible en Patrimonio
 if (typeof window.actualizarPlusvaliaPatrimonio === 'function') {
@@ -6742,19 +6754,6 @@ function actualizarPatrimonio() {
         const val = window.FinanceModel.parseMoney(m.importe);
         saldos[cta] = window.sumarDinero(saldos[cta] || 0, val);
     });
-
-    if (window.mapaCuentas) {
-        Object.keys(window.mapaCuentas).forEach(ctaKey => {
-            const info = window.mapaCuentas[ctaKey];
-            if (!info || !info.tieneCartera) return;
-            if (filtroUsuarioActual !== 'todos') {
-                const ctaUpper = ctaKey.toUpperCase().trim();
-                if (filtroUsuarioActual === 'D' && !ctaUpper.startsWith('D-')) return;
-                if (filtroUsuarioActual === 'N' && !ctaUpper.startsWith('N-')) return;
-            }
-            saldos[ctaKey] = info.costeTotal !== undefined ? info.costeTotal : (info.saldoActual || 0);
-        });
-    }
 
     // Separar matemáticamente los balances para el desglose de la tarjeta
     let totalBancos = 0;
@@ -7043,8 +7042,8 @@ window._construirPayloadExcel = function(datosMovs) {
     }
     sheets.push({ name: "Movimientos", aoa: aoaMovs, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
-    // Hoja 2: Configuracion
-    const listaCuentas = Object.entries(window.mapaCuentas || {});
+    // Hoja 2: Configuracion (excluye cuentas sintéticas de cálculo para no resucitar cuentas borradas)
+    const listaCuentas = Object.entries(window.mapaCuentas || {}).filter(([, info]) => info && !info.esSintetica);
     const rawConceptos = window.listaConceptosConfig || window.listaConceptos || [];
     const rawBeneficiarios = window.listaBeneficiariosConfig || window.listaBeneficiarios || [];
     const maxFilas = Math.max(listaCuentas.length, rawConceptos.length, rawBeneficiarios.length);
@@ -10314,6 +10313,7 @@ let totalD = 0;
 let totalN = 0;
 datosReales.forEach(m => {
 if (!m.fecha) return;
+if (m.tipo === 'traspaso' || String(m.concepto || '').toUpperCase().includes('TRASPASO')) return;
 const f = new Date(m.fecha);
 // Filtramos por el mes y año que marca el selector
 if (f.getFullYear() === año && (f.getMonth() + 1) === mes) {
@@ -10360,6 +10360,7 @@ const [año, mes] = inputMes.value.split('-').map(Number);
 const datosReales = window.datos || [];
 const movimientos = datosReales.filter(m => {
 if (!m.fecha || m.beneficiario !== 'DN') return false;
+if (m.tipo === 'traspaso' || String(m.concepto || '').toUpperCase().includes('TRASPASO')) return false;
 const f = new Date(m.fecha);
 if (f.getFullYear() !== año || (f.getMonth() + 1) !== mes) return false;
 const nombreCuenta = (m.cuenta || '').toUpperCase();
@@ -10412,6 +10413,7 @@ const datosReales = window.datos || [];
 // Filtramos todos los de DN
 const movimientos = datosReales.filter(m => {
 if (!m.fecha || m.beneficiario !== 'DN') return false;
+if (m.tipo === 'traspaso' || String(m.concepto || '').toUpperCase().includes('TRASPASO')) return false;
 const f = new Date(m.fecha);
 return f.getFullYear() === año && (f.getMonth() + 1) === mes;
 });
@@ -10664,7 +10666,7 @@ window.calcularValoresCartera = function() {
     }
   });
 
-  // 🧮 Actualizar cuentas: el saldo contable SIEMPRE será igual al COSTE TOTAL
+  // 🧮 Asociar métricas de cartera sin sobrescribir saldoActual (conserva liquidez sin invertir en la cuenta)
   if (window.mapaCuentas) {
     Object.keys(costePorCuenta).forEach(cta => {
       const coste = costePorCuenta[cta];
@@ -10672,17 +10674,16 @@ window.calcularValoresCartera = function() {
       const infoCuenta = window.mapaCuentas[cta];
 
       if (infoCuenta) {
-        infoCuenta.saldoActual  = coste;
         infoCuenta.costeTotal   = coste;
         infoCuenta.valorMercado = valorCartera;
         infoCuenta.plusvalia    = valorCartera - coste;
         infoCuenta.tieneCartera = true;
       } else {
         window.mapaCuentas[cta] = {
-          nombre: cta,
           tipo: 'INVERSIÓN',
           esInversion: true,
-          saldoActual: coste,
+          esSintetica: true,
+          saldoActual: 0,
           costeTotal: coste,
           valorMercado: valorCartera,
           plusvalia: valorCartera - coste,
@@ -11881,7 +11882,7 @@ window.renderizarEditorConfig = function() {
         : String(t ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
     const mapa = window.mapaCuentas || {};
-    const nombresCtas = Object.keys(mapa).sort();
+    const nombresCtas = Object.keys(mapa).filter(n => mapa[n] && !mapa[n].esSintetica).sort();
     const conceptos = [...new Set(window.listaConceptosConfig || [])].sort();
 
     if (bCta) bCta.textContent = `CUENTAS (${nombresCtas.length})`;
@@ -12013,19 +12014,20 @@ window.guardarCuentaConfig = async function() {
         return;
     }
     if (!window.mapaCuentas) window.mapaCuentas = {};
-    if (nombre !== original && window.mapaCuentas[nombre]) {
+    if (nombre !== original && window.mapaCuentas[nombre] && !window.mapaCuentas[nombre].esSintetica) {
         if (typeof notify === 'function') notify('Esa cuenta ya existe.', 'error');
         return;
     }
 
     if (btnGuardar) btnGuardar.disabled = true;
     try {
-        const previo = original ? (window.mapaCuentas[original] || {}) : {};
+        const previo = original ? (window.mapaCuentas[original] || {}) : (window.mapaCuentas[nombre] || {});
         window.mapaCuentas[nombre] = {
             ...previo,
             nombre,
             tipo,
             esInversion,
+            esSintetica: false,
             idNuclear: nuclear(nombre)
         };
 
@@ -12059,7 +12061,7 @@ window.guardarCuentaConfig = async function() {
             }
         });
 
-        window.listaCuentasConfig = [...new Set(Object.keys(window.mapaCuentas))].sort();
+        window.listaCuentasConfig = [...new Set(Object.keys(window.mapaCuentas).filter(k => window.mapaCuentas[k] && !window.mapaCuentas[k].esSintetica))].sort();
         window._configModificadaLocal = true;
         window.limpiarFormCuentaConfig();
         window.renderizarEditorConfig();
@@ -12094,7 +12096,7 @@ window.borrarCuentaConfig = async function(nombre) {
     if (!ok) return;
 
     if (window.mapaCuentas) delete window.mapaCuentas[nombre];
-    window.listaCuentasConfig = [...new Set(Object.keys(window.mapaCuentas || {}))].sort();
+    window.listaCuentasConfig = [...new Set(Object.keys(window.mapaCuentas || {}).filter(k => window.mapaCuentas[k] && !window.mapaCuentas[k].esSintetica))].sort();
     window._configModificadaLocal = true;
     if (document.getElementById('cfg-cuenta-original')?.value === nombre) window.limpiarFormCuentaConfig();
     window.renderizarEditorConfig();
