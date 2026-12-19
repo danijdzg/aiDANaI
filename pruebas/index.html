@@ -1297,7 +1297,7 @@ select:focus > option:checked { background: var(--theme-color) !important; color
 .ext-concepto{ flex: 1; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
 .ext-importe { width: 90px; font-size: 15px; font-weight: 900; text-align: right; flex-shrink: 0; }
 .ext-detalle { flex: 1; font-size: 11px; color: rgba(255,255,255,0.38); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
-.ext-saldo   { width: 90px; font-size: 11px; font-weight: bold; color: rgba(255,255,255,0.60); text-align: right; flex-shrink: 0; }
+.ext-saldo   { width: auto; min-width: 90px; font-size: 15px; font-weight: bold; color: rgba(255,255,255,0.60); text-align: right; flex-shrink: 0; white-space: nowrap; }
 
 /* ═══════════════════════════════════════════
    GASTOS FIJOS — TARJETAS
@@ -5009,7 +5009,7 @@ return `
 ${conceptoCompleto}
 </div>
 <div class="${colorClass}" style="font-size:11px; font-weight:600; opacity:0.9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-${Security.escapeHTML(m.cuenta)} (${saldoStr})${beneficiarioStr}
+${Security.escapeHTML(m.cuenta)} <span style="font-size:15px; font-weight:800;">(${saldoStr})</span>${beneficiarioStr}
 </div>
 </td>
 <td class="td-amount ${colorClass}">${signo}${FMT_EUR2.format(Math.abs(m.importe))}</td>
@@ -5854,7 +5854,7 @@ if(window.mapaCuentas[k]) window.mapaCuentas[k].saldoActual = 0;
 }
 // 3. Recorremos TODOS los movimientos para calcular saldo línea a línea
 window.datos.forEach(m => {
-const cta = m.cuenta;
+const cta = String(m.cuenta || '').toUpperCase().trim();
 const imp = window.FinanceModel.parseMoney(m.importe);
 // Si la cuenta no existe en el mapa temporal, la iniciamos
 if (saldosTemporales[cta] === undefined) saldosTemporales[cta] = 0;
@@ -6459,6 +6459,13 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 base.push(f);
                 idxById.set(f.id, base.length - 1);
             } else {
+                const prev = base[pos];
+                if (f.saldo === undefined && prev && prev.saldo !== undefined &&
+                    String(prev.cuenta || '').toUpperCase().trim() === String(f.cuenta || '').toUpperCase().trim() &&
+                    Number(prev.importe) === Number(f.importe) &&
+                    Number(prev.ts) === Number(f.ts)) {
+                    f.saldo = prev.saldo;
+                }
                 base[pos] = f;
             }
         }
@@ -6497,6 +6504,9 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         if (!window.datos) window.datos = [];
         if (filasDelLote && filasDelLote.length > 0) {
             aplicarFilasEnLista(window.datos, filasDelLote);
+            if (filasDelLote.some(f => f.saldo === undefined) && typeof recalcularSaldosGlobal === 'function') {
+                recalcularSaldosGlobal();
+            }
         }
         datosFinales = [...window.datos];
 
@@ -6589,6 +6599,9 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                                 aplicarFilasEnLista(datosFinales, qNow.pendingRows);
                             }
                             window.datos = datosFinales;
+                            if (_skipEmit && typeof recalcularSaldosGlobal === 'function') {
+                                recalcularSaldosGlobal();
+                            }
 
                             // Reconstruimos payload AOA actualizado con todas las hojas fusionadas
                             payload = window._construirPayloadExcel(datosFinales);
@@ -9063,7 +9076,7 @@ window.buscarSpotlight = function(texto) {
                 '</div>' +
                 '<div style="display:flex; justify-content:space-between; align-items:center; width: 100%;">' +
                 '<span style="font-size:10px; color:#888; text-transform:uppercase; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; padding-right:10px;">' + fechaFormateada + ' &bull; ' + escapeHTML(cuentaLimpia) + benefStr + '</span>' +
-                '<span style="font-size:11px; font-weight:bold; color:#FFFFFF; white-space:nowrap; flex-shrink:0;">' + saldoStr + '</span>' +
+                '<span style="font-size:14px; font-weight:bold; color:#FFFFFF; white-space:nowrap; flex-shrink:0;">' + saldoStr + '</span>' +
                 '</div>' +
                 '</div>'
             );
