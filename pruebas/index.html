@@ -3372,6 +3372,392 @@ window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
 };
 // --- FIN HERRAMIENTA DE FUSIÓN DE DATOS ---
 // ============================================================
+// 🛡️ SYNC SEGURO: base cargada, fusión a tres bandas y journal
+// ------------------------------------------------------------
+// Diseño (fase completa anti-pérdida de datos):
+// - Al cargar un libro se fija una BASE: {cuenta, archivo, eTag,
+//   origen} + hash por registro de cada entidad. Sin base de
+//   nube válida no se sube nada a OneDrive.
+// - Los cambios locales son el diff estado actual vs base. En un
+//   conflicto 412 se fusiona a tres bandas (base/local/nube):
+//   lo no tocado localmente viene de la nube y solo lo tocado
+//   localmente prevalece. Si ambos tocaron el mismo registro,
+//   se devuelve como conflicto para pedir resolución.
+// - El journal durable guarda las operaciones pendientes
+//   (altas/ediciones/borrados/config) derivadas de ese diff;
+//   se reaplica tras cargar y solo se limpia lo confirmado.
+// No cambia el formato Excel: la base vive en memoria y el
+// journal en localStorage de este dispositivo.
+// ============================================================
+window.SyncSeguro = (function() {
+    const JOURNAL_KEY = 'aidanai_journal_v1';
+    const BUZON_KEY = 'aidanai_buzon';
+    let _base = null; // {accountId,fileId,eTag,origen,hashes:{entidad:{id:hash}},configHash}
+
+    const _txt = (v) => String(v == null ? '' : v).toUpperCase().trim().replace(/\s+/g, ' ');
+    const _cents = (v) => Math.round((window.FinanceModel ? window.FinanceModel.parseMoney(v) : Number(v) || 0) * 100);
+    function _dia(valor) {
+        if (valor == null || valor === '') return '';
+        const f = window.FinanceModel ? window.FinanceModel.parseFecha(valor, null) : new Date(valor);
+        if (!f || isNaN(f.getTime())) return String(valor);
+        return f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0');
+    }
+    // Hash estable (cyrb53 doble) suficiente para detectar cambios.
+    function hashTexto(str) {
+        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        const s = String(str);
+        for (let i = 0; i < s.length; i++) {
+            const ch = s.charCodeAt(i);
+            h1 = Math.imul(h1 ^ ch, 2654435761);
+            h2 = Math.imul(h2 ^ ch, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+    }
+    function claveDe(entidad, reg) {
+        if (!reg) return '';
+        if (entidad === 'historico') return _dia(reg.fecha || reg.ts);
+        return String(reg.id == null ? '' : reg.id);
+    }
+    // Representación canónica: solo campos que se escriben al Excel.
+    // Fuera volátiles: saldo, tipoCuenta/esInversion derivados,
+    // precio Binance y su fecha, campos calculados de cuentas.
+    function canonico(entidad, reg) {
+        if (!reg) return null;
+        if (entidad === 'movimientos') return [
+            _dia(reg.fecha || reg.ts), _txt(reg.cuenta), _txt(reg.concepto),
+            _cents(reg.importe), _txt(reg.descripcion || reg.detalle),
+            _txt(reg.beneficiario), _txt(reg.tipo)
+        ];
+        if (entidad === 'fijos') return [
+            _dia(reg.fechaProx), _txt(reg.frecuencia), _txt(reg.diasSemana),
+            _txt(reg.tipoRegla), _txt(reg.cuenta), _txt(reg.cuentaDestino),
+            _cents(reg.importe), _txt(reg.concepto), _txt(reg.beneficiario), _txt(reg.descripcion)
+        ];
+        if (entidad === 'cartera') {
+            const p = (typeof window.sanitizarPosicionCartera === 'function')
+                ? window.sanitizarPosicionCartera(reg) : reg;
+            const precioVivo = _txt(p.precioFuente) === 'BINANCE BTC/EUR';
+            return [
+                _txt(p.ticker), _txt(p.nombre), _txt(p.tipo), _txt(p.cuenta),
+                Number(p.cantidad) || 0, _cents(p.precioCompra),
+                precioVivo ? 'VIVO' : _cents(p.precioActual),
+                _dia(p.fechaCompra), _txt(p.notas)
+            ];
+        }
+        if (entidad === 'historico') return [
+            _cents(reg.valor), (reg.coste === undefined || reg.coste === null || reg.coste === '') ? '' : _cents(reg.coste)
+        ];
+        return reg;
+    }
+    function hashRegistro(entidad, reg) {
+        return hashTexto(JSON.stringify(canonico(entidad, reg)));
+    }
+    function hashesLista(entidad, lista) {
+        const mapa = {};
+        (lista || []).forEach(reg => {
+            const id = claveDe(entidad, reg);
+            if (id) mapa[id] = hashRegistro(entidad, reg);
+        });
+        return mapa;
+    }
+    function configCanonica(config) {
+        const cuentas = {};
+        Object.keys((config && config.cuentas) || {}).sort().forEach(nombre => {
+            const c = config.cuentas[nombre] || {};
+            // Cuentas sintéticas de cálculo (sin nombre propio) no son config.
+            if (!c.nombre && _txt(c.tipo) === 'SIN CLASIFICAR') return;
+            if (!c.nombre && c.tieneCartera) return;
+            cuentas[_txt(nombre)] = [_txt(c.tipo), !!c.esInversion];
+        });
+        const lista = (arr) => [...new Set((arr || []).map(_txt).filter(Boolean))].sort();
+        return { cuentas, conceptos: lista(config && config.conceptos), beneficiarios: lista(config && config.beneficiarios), pinHash: String((config && config.pinHash) || '') };
+    }
+    function hashConfig(config) { return hashTexto(JSON.stringify(configCanonica(config))); }
+
+    function estadoActual() {
+        return {
+            movimientos: window.datos || [],
+            fijos: window.datosfijos || [],
+            cartera: window.datosCartera || [],
+            historico: window.historicoCartera || [],
+            config: {
+                cuentas: window.mapaCuentas || {},
+                conceptos: window.listaConceptosConfig || [],
+                beneficiarios: window.listaBeneficiariosConfig || [],
+                pinHash: (function() { try { return localStorage.getItem('aidanai_pw_v3') || ''; } catch (e) { return ''; } })()
+            }
+        };
+    }
+    const ENTIDADES = ['movimientos', 'fijos', 'cartera', 'historico'];
+    function hashesEstado(estado) {
+        const hashes = {};
+        ENTIDADES.forEach(e => { hashes[e] = hashesLista(e, estado[e]); });
+        return hashes;
+    }
+    function fijarBase(meta, estado) {
+        const est = estado || estadoActual();
+        _base = {
+            accountId: (meta && meta.accountId) || null,
+            fileId: (meta && meta.fileId) || null,
+            eTag: (meta && meta.eTag) || null,
+            origen: (meta && meta.origen) || 'local',
+            hashes: hashesEstado(est),
+            configHash: hashConfig(est.config),
+            fijadaEn: Date.now()
+        };
+        return _base;
+    }
+    function invalidarBase() { _base = null; }
+    function base() { return _base; }
+    function puedeGuardarNube(accountId, fileId) {
+        if (!_base || _base.origen !== 'nube' || !_base.eTag || !_base.fileId) return false;
+        if (fileId && String(fileId) !== String(_base.fileId)) return false;
+        if (accountId && _base.accountId && String(accountId) !== String(_base.accountId)) return false;
+        return true;
+    }
+    // Diff estado vs base: qué ha tocado este dispositivo.
+    function cambiosDesdeBase(estado) {
+        const est = estado || estadoActual();
+        const cambios = { config: false };
+        ENTIDADES.forEach(entidad => {
+            const baseH = (_base && _base.hashes[entidad]) || {};
+            const actuales = hashesLista(entidad, est[entidad]);
+            const creados = [], editados = [], borrados = [];
+            Object.keys(actuales).forEach(id => {
+                if (!(id in baseH)) creados.push(id);
+                else if (baseH[id] !== actuales[id]) editados.push(id);
+            });
+            Object.keys(baseH).forEach(id => { if (!(id in actuales)) borrados.push(id); });
+            cambios[entidad] = { creados, editados, borrados };
+        });
+        cambios.config = !_base || _base.configHash !== hashConfig(est.config);
+        cambios.hay = cambios.config || ENTIDADES.some(e =>
+            cambios[e].creados.length || cambios[e].editados.length || cambios[e].borrados.length);
+        return cambios;
+    }
+    // Fusión a tres bandas de una entidad. Devuelve {lista, conflictos}.
+    // En conflicto se deja provisionalmente la versión local (o la
+    // remota si local borró) y el llamador pide resolución.
+    function fusionarTresBandas(entidad, baseHashes, locales, remotos, tombstones) {
+        const baseH = baseHashes || {};
+        const tumbas = tombstones || {};
+        const mapaLocal = new Map(), mapaRemoto = new Map();
+        (locales || []).forEach(r => { const id = claveDe(entidad, r); if (id) mapaLocal.set(id, r); });
+        (remotos || []).forEach(r => { const id = claveDe(entidad, r); if (id) mapaRemoto.set(id, r); });
+        const ids = new Set([...Object.keys(baseH), ...mapaLocal.keys(), ...mapaRemoto.keys(), ...Object.keys(tumbas)]);
+        const lista = [], conflictos = [];
+        ids.forEach(id => {
+            const enBase = id in baseH;
+            const local = mapaLocal.get(id), remoto = mapaRemoto.get(id);
+            const localBorrado = enBase ? !local : !!tumbas[id];
+            const remotoBorrado = enBase && !remoto;
+            const localTocado = localBorrado
+                ? (enBase || !!tumbas[id])
+                : (!enBase || hashRegistro(entidad, local) !== baseH[id]);
+            const remotoTocado = remotoBorrado
+                ? true
+                : (!!remoto && (!enBase || hashRegistro(entidad, remoto) !== baseH[id]));
+            if (localBorrado && remotoBorrado) return;
+            if (localBorrado) {
+                if (remoto && remotoTocado && enBase) {
+                    conflictos.push({ entidad, id, local: null, remoto });
+                    lista.push(remoto); // provisional: no borrar sin preguntar
+                }
+                return; // borrado local de algo no tocado en nube: no resucita
+            }
+            if (remotoBorrado) {
+                if (localTocado) {
+                    conflictos.push({ entidad, id, local, remoto: null });
+                    lista.push(local); // provisional
+                }
+                return; // borrado remoto de algo no tocado local: no resucita
+            }
+            if (local && remoto) {
+                const hL = hashRegistro(entidad, local), hR = hashRegistro(entidad, remoto);
+                if (hL === hR) { lista.push(local); return; }
+                if (localTocado && remotoTocado) {
+                    conflictos.push({ entidad, id, local, remoto });
+                    lista.push(local); // provisional
+                } else if (localTocado) lista.push(local);
+                else lista.push(remoto); // edición remota no tocada local: se conserva
+                return;
+            }
+            if (local) lista.push(local);
+            else if (remoto && !tumbas[id]) lista.push(remoto);
+        });
+        return { lista, conflictos };
+    }
+    function fusionarConfig(baseHash, configLocal, configRemota) {
+        const hL = hashConfig(configLocal), hR = hashConfig(configRemota);
+        if (hL === hR) return { config: configLocal, conflicto: false };
+        const localTocada = hL !== baseHash, remotaTocada = hR !== baseHash;
+        if (localTocada && remotaTocada) return { config: configLocal, conflicto: true };
+        return { config: localTocada ? configLocal : configRemota, conflicto: false };
+    }
+
+    // ---------- Journal durable de operaciones pendientes ----------
+    function _clonar(obj) {
+        return JSON.parse(JSON.stringify(obj, (k, v) => v instanceof Date ? v.toISOString() : v));
+    }
+    function leerJournal() {
+        let journal = null;
+        try { journal = JSON.parse(localStorage.getItem(JOURNAL_KEY) || 'null'); } catch (e) { journal = null; }
+        if (!journal || !Array.isArray(journal.ops)) journal = { version: 1, ops: [], base: null };
+        // Migración del buzón antiguo: filas sueltas -> operaciones upsert.
+        try {
+            const buzon = JSON.parse(localStorage.getItem(BUZON_KEY) || '[]');
+            if (Array.isArray(buzon) && buzon.length) {
+                buzon.forEach(fila => {
+                    const id = String(fila.id || fila.ID || '');
+                    if (id && !journal.ops.some(op => op.entidad === 'movimientos' && String(op.id) === id)) {
+                        journal.ops.push({ entidad: 'movimientos', tipo: 'upsert', id, registro: _clonar(fila), legacy: true });
+                    }
+                });
+            }
+        } catch (e) { /* buzón ilegible: se ignora, no se inventan datos */ }
+        return journal;
+    }
+    function escribirJournal(journal) {
+        try {
+            if (!journal.ops.length) localStorage.removeItem(JOURNAL_KEY);
+            else localStorage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+            return true;
+        } catch (e) {
+            // Cuota llena: avisar siempre, nunca silenciar.
+            if (typeof notify === 'function') notify('⚠️ No cabe el registro de cambios pendientes en este dispositivo. Guarda en la nube o libera espacio antes de cerrar.', 'error');
+            if (window.AppLog) window.AppLog.warn('SyncSeguro.journalCuota', e);
+            return false;
+        }
+    }
+    function hayPendientes() {
+        try { return leerJournal().ops.length > 0; } catch (e) { return false; }
+    }
+    // Recalcula el journal como diff estado actual vs base.
+    // Tras un guardado confirmado se llama con la base ya actualizada:
+    // lo que quede en el diff es exactamente lo no confirmado.
+    function actualizarJournalDesdeEstado(estado) {
+        if (!_base) return leerJournal(); // sin base no se inventan operaciones
+        const previo = leerJournal();
+        if (previo.ops.length && previo.base &&
+            (previo.base.origen !== _base.origen ||
+             String(previo.base.fileId || '') !== String(_base.fileId || '') ||
+             String(previo.base.accountId || '') !== String(_base.accountId || ''))) {
+            return previo; // pendientes de otra procedencia: no se pisan
+        }
+        const est = estado || estadoActual();
+        const cambios = cambiosDesdeBase(est);
+        const ops = [];
+        ENTIDADES.forEach(entidad => {
+            const porId = new Map();
+            (est[entidad] || []).forEach(r => { const id = claveDe(entidad, r); if (id) porId.set(id, r); });
+            [...cambios[entidad].creados, ...cambios[entidad].editados].forEach(id => {
+                ops.push({ entidad, tipo: 'upsert', id, registro: _clonar(porId.get(id)) });
+            });
+            cambios[entidad].borrados.forEach(id => ops.push({ entidad, tipo: 'delete', id }));
+        });
+        if (cambios.config) ops.push({ entidad: 'config', tipo: 'config', id: 'config', registro: _clonar(configCanonica(est.config)) });
+        // Conserva operaciones legacy del buzón que aún no están en el estado.
+        leerJournal().ops.filter(op => op.legacy).forEach(op => {
+            const yaEsta = ops.some(o => o.entidad === op.entidad && String(o.id) === String(op.id));
+            const enEstado = (est[op.entidad] || []).some(r => claveDe(op.entidad, r) === String(op.id));
+            if (!yaEsta && !enEstado) ops.push(op);
+        });
+        const journal = {
+            version: 1, actualizadoEn: Date.now(),
+            base: { accountId: _base.accountId, fileId: _base.fileId, eTag: _base.eTag, origen: _base.origen },
+            ops
+        };
+        const journalEscrito = escribirJournal(journal);
+        // El buzón antiguo queda absorbido solo si el journal cupo.
+        if (journalEscrito) {
+            try { localStorage.removeItem(BUZON_KEY); } catch (e) {}
+        }
+        return journal;
+    }
+    function _revivir(entidad, registro) {
+        const r = _clonar(registro || {});
+        if (entidad === 'movimientos') {
+            const fecha = window.FinanceModel ? window.FinanceModel.parseFecha(r.fecha || r.ts, null) : new Date(r.fecha);
+            if (fecha) { r.fecha = fecha; if (typeof r.ts !== 'number') r.ts = fecha.getTime(); }
+            if (r.id == null) r.id = r.ID;
+            r.id = String(r.id);
+            if (typeof r.importe !== 'number') r.importe = window.FinanceModel.parseMoney(r.IMPORTE != null ? r.IMPORTE : r.importe);
+            r.cuenta = _txt(r.cuenta || r.CUENTA); r.concepto = _txt(r.concepto || r.CONCEPTO);
+            r.descripcion = _txt(r.descripcion || r.DESCRIPCION); r.beneficiario = _txt(r.beneficiario || r.BENEFICIARIO);
+            r.tipo = r.tipo || r.TIPO || (r.importe >= 0 ? 'ingreso' : 'gasto');
+        }
+        if (entidad === 'fijos') {
+            const fecha = window.FinanceModel ? window.FinanceModel.parseFecha(r.fechaProx, null) : null;
+            if (fecha && window.FinanceModel.fechaISO) r.fechaProx = window.FinanceModel.fechaISO(fecha);
+            if (r.id != null) r.id = String(r.id);
+        }
+        if (entidad === 'cartera' && r.id != null) r.id = String(r.id);
+        if (entidad === 'historico') {
+            const fecha = window.FinanceModel ? window.FinanceModel.parseFecha(r.fecha || r.ts, null) : new Date(r.fecha);
+            if (fecha) { r.fecha = fecha; r.ts = fecha.getTime(); }
+        }
+        return r;
+    }
+    // Aplica las operaciones del journal sobre un estado recién cargado.
+    // Solo si el journal pertenece a esa misma base (cuenta/archivo) o
+    // es legacy; si no, no se mezcla con datos de otra procedencia.
+    function aplicarJournal(estado, metaCarga) {
+        const journal = leerJournal();
+        if (!journal.ops.length) return { aplicadas: 0, omitidas: 0 };
+        const jb = journal.base;
+        const compatible = !jb || !metaCarga ||
+            ((jb.origen === metaCarga.origen) &&
+             (!jb.fileId || !metaCarga.fileId || String(jb.fileId) === String(metaCarga.fileId)) &&
+             (!jb.accountId || !metaCarga.accountId || String(jb.accountId) === String(metaCarga.accountId)));
+        const opsAplicables = compatible ? journal.ops : journal.ops.filter(op => op.legacy);
+        if (!opsAplicables.length) {
+            return { aplicadas: 0, omitidas: journal.ops.length };
+        }
+        let aplicadas = 0;
+        opsAplicables.forEach(op => {
+            if (op.entidad === 'config') {
+                const cfg = op.registro || {};
+                const cuentas = {};
+                Object.keys(cfg.cuentas || {}).forEach(nombre => {
+                    cuentas[nombre] = {
+                        nombre, tipo: cfg.cuentas[nombre][0],
+                        esInversion: !!cfg.cuentas[nombre][1],
+                        idNuclear: window.FinanceModel ? window.FinanceModel.texto.nuclear(nombre) : nombre
+                    };
+                });
+                estado.config = { cuentas, conceptos: cfg.conceptos || [], beneficiarios: cfg.beneficiarios || [], pinHash: cfg.pinHash || '' };
+                aplicadas++;
+                return;
+            }
+            const lista = estado[op.entidad] || (estado[op.entidad] = []);
+            const idx = lista.findIndex(r => claveDe(op.entidad, r) === String(op.id));
+            if (op.tipo === 'delete') {
+                if (idx >= 0) lista.splice(idx, 1);
+                aplicadas++;
+            } else {
+                const reg = _revivir(op.entidad, op.registro);
+                if (idx >= 0) lista[idx] = reg; else lista.push(reg);
+                aplicadas++;
+            }
+        });
+        return { aplicadas, omitidas: journal.ops.length - opsAplicables.length };
+    }
+    function idDeterminista(partes, ocurrencia) {
+        return 'det-' + hashTexto(JSON.stringify(partes)) + (ocurrencia > 1 ? '-' + ocurrencia : '');
+    }
+    return {
+        hashTexto, hashRegistro, hashesLista, hashConfig, configCanonica,
+        estadoActual, fijarBase, invalidarBase, base, puedeGuardarNube,
+        cambiosDesdeBase, fusionarTresBandas, fusionarConfig,
+        leerJournal, escribirJournal, hayPendientes,
+        actualizarJournalDesdeEstado, aplicarJournal, idDeterminista, revivir: _revivir,
+        claveDe, ENTIDADES
+    };
+})();
+
+// ============================================================
 // ============================================================
 // 🚀 APP RUNTIME: CACHÉ, RENDIMIENTO Y PINTADO INTELIGENTE
 // ============================================================
@@ -3810,38 +4196,12 @@ async function desencriptar(b64, password) {
         throw err; // re-lanzamos: contrato preservado
     }
 }
-// Caché cifrado local en segundo plano (NO bloquea nunca el guardado en OneDrive).
-// Fusiona múltiples guardados seguidos y cifra solo la última instantánea.
-let _cacheTimer = null;
-let _pendingCacheJob = null;
-let _cacheRunning = false;
-async function _ejecutarCacheDiferido() {
-    if (_cacheRunning || !_pendingCacheJob) return;
-    _cacheRunning = true;
-    try {
-        while (_pendingCacheJob) {
-            const job = _pendingCacheJob;
-            _pendingCacheJob = null;
-            try {
-                const datosEncriptados = await encriptar(job.paquete, job.pin);
-                try { localStorage.setItem('DATA_ENCRIPTADA', datosEncriptados); } catch (lsErr) { /* cuota excedida */ }
-            } catch (e) {
-                if (window.AppLog) window.AppLog.warn('CryptoSystem.cacheDiferido', e);
-            }
-        }
-    } finally {
-        _cacheRunning = false;
-    }
-}
 function guardarCacheDiferido(paquete, pin) {
-    if (!pin || !paquete) return;
-    _pendingCacheJob = { paquete, pin };
-    if (_cacheTimer) clearTimeout(_cacheTimer);
-    const schedule = window.requestIdleCallback || function(cb) { return setTimeout(cb, 250); };
-    _cacheTimer = setTimeout(() => {
-        _cacheTimer = null;
-        schedule(() => { _ejecutarCacheDiferido(); });
-    }, 300);
+    // Desactivado: la antigua DATA_ENCRIPTADA nunca se restauraba y era
+    // una falsa red de seguridad. La recuperación offline real es el
+    // journal durable de SyncSeguro. Se conserva la función como no-op
+    // para no romper llamadores antiguos y se elimina cualquier resto.
+    try { localStorage.removeItem('DATA_ENCRIPTADA'); } catch (e) {}
 }
 return { encriptar, desencriptar, guardarCacheDiferido };
 })();
@@ -3859,9 +4219,11 @@ const PinSecurity = (() => {
     async function guardarNuevo(pin, opts) {
         localStorage.setItem(STORAGE_KEY, await _hash(pin));
         sessionPin = pin;
-        if (!(opts && opts.skipSave) && typeof guardarUniversal === 'function' && window.modoNube) {
-            guardarUniversal();
+        if (!(opts && opts.skipSave) && window.modoNube) {
+            if (typeof guardarUniversal !== 'function') return false;
+            return await guardarUniversal();
         }
+        return true;
     }
     // Solo se acepta un hash SHA-256 (64 hex). Sin PIN guardado, o con un
     // valor que no sea un hash (p. ej. un PIN en claro escrito a mano en el
@@ -4178,6 +4540,7 @@ modoTransaccion: '',              // 'ingreso'|'gasto'|'traspaso' (espejo de mod
 // Novedad: Comprobamos si hay movimientos pendientes en la recámara
 hayPendientes: function() {
 try {
+if (window.SyncSeguro) return window.SyncSeguro.hayPendientes();
 const sala = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
 return sala.length > 0;
 } catch(e) { return false; }
@@ -4250,9 +4613,13 @@ document.head.appendChild(style);
 // ==========================================
 class OneDriveManager {
 constructor() {
-this.fileId = localStorage.getItem("aidanai_file_id");
-this.backupFolderId = localStorage.getItem("aidanai_backup_folder_id");
+// Los IDs cacheados pertenecen a una cuenta concreta: sin cuenta
+// conocida no se reutilizan (podrían ser de otra persona).
+this.accountId = localStorage.getItem("aidanai_account_id") || null;
+this.fileId = this.accountId ? localStorage.getItem("aidanai_file_id:" + this.accountId) : null;
+this.backupFolderId = this.accountId ? localStorage.getItem("aidanai_backup_folder_id:" + this.accountId) : null;
 this.lastETag = null;
+this._ultimaDescarga = null; // {accountId,fileId,eTag} del contenido descargado, aún sin parsear
 this.msalInstance = null;
 this._msalReady = null;
 this._cachedToken = null;
@@ -4273,8 +4640,60 @@ _clearTokenCache() {
 this._cachedToken = null;
 this._tokenExpiresAt = 0;
 }
+_cuentaActiva() {
+if (!this.msalInstance) return null;
+const cuentas = this.msalInstance.getAllAccounts() || [];
+if (!cuentas.length) return null;
+const activa = (typeof this.msalInstance.getActiveAccount === 'function')
+    ? this.msalInstance.getActiveAccount() : null;
+if (activa) return activa;
+if (this.accountId) {
+    const elegida = cuentas.find(c => String(c.homeAccountId) === String(this.accountId));
+    if (elegida) return elegida;
+}
+if (cuentas.length === 1) return cuentas[0];
+// Varias cuentas y ninguna elegida: no usar cuentas[0] a ciegas.
+throw new Error("Hay varias cuentas Microsoft. Vuelve a iniciar sesión y elige la cuenta de tus datos.");
+}
+_fijarCuenta(account) {
+if (!account || !account.homeAccountId) return;
+const id = String(account.homeAccountId);
+if (this.accountId && String(this.accountId) !== id) {
+    // Cambio de cuenta: los IDs y la base de la anterior no valen.
+    this.fileId = null;
+    this.backupFolderId = null;
+    this.lastETag = null;
+    this._ultimaDescarga = null;
+    this._clearTokenCache();
+    if (window.SyncSeguro) window.SyncSeguro.invalidarBase();
+}
+this.accountId = id;
+try {
+    localStorage.setItem("aidanai_account_id", id);
+    this.fileId = localStorage.getItem("aidanai_file_id:" + id);
+    this.backupFolderId = localStorage.getItem("aidanai_backup_folder_id:" + id);
+} catch (e) {}
+if (this.msalInstance && typeof this.msalInstance.setActiveAccount === 'function') {
+    try { this.msalInstance.setActiveAccount(account); } catch (e) {}
+}
+}
+_guardarFileId(id) {
+this.fileId = id || null;
+try {
+    if (id && this.accountId) localStorage.setItem("aidanai_file_id:" + this.accountId, id);
+    else if (!id && this.accountId) localStorage.removeItem("aidanai_file_id:" + this.accountId);
+} catch (e) {}
+}
+_guardarBackupFolderId(id) {
+this.backupFolderId = id || null;
+try {
+    if (id && this.accountId) localStorage.setItem("aidanai_backup_folder_id:" + this.accountId, id);
+    else if (!id && this.accountId) localStorage.removeItem("aidanai_backup_folder_id:" + this.accountId);
+} catch (e) {}
+}
 _storeToken(response) {
 if (!response || !response.accessToken) return null;
+if (response.account) this._fijarCuenta(response.account);
 this._cachedToken = response.accessToken;
 const expMs = response.expiresOn instanceof Date
     ? response.expiresOn.getTime()
@@ -4296,13 +4715,14 @@ if (!forceRefresh && this._tokenPromise) {
 this._tokenPromise = (async () => {
     try {
         await this._ensureMsalReady();
-        const cuentas = this.msalInstance.getAllAccounts();
-        if (cuentas.length === 0) {
+        const cuenta = this._cuentaActiva();
+        if (!cuenta) {
             throw new Error("No hay ninguna sesión iniciada en OneDrive.");
         }
+        this._fijarCuenta(cuenta);
         const request = {
             scopes: ["User.Read", "Files.ReadWrite.All"],
-            account: cuentas[0],
+            account: cuenta,
             forceRefresh: !!forceRefresh
         };
         try {
@@ -4335,6 +4755,7 @@ const resp = await this.msalInstance.loginPopup({
 scopes: ["User.Read", "Files.ReadWrite.All"],
 prompt: "select_account"
 });
+if (resp && resp.account) this._fijarCuenta(resp.account);
 return this._storeToken(resp);
 } catch (e) {
 if (e.message && e.message.includes("popup")) alert("Permite las ventanas emergentes.");
@@ -4344,25 +4765,24 @@ throw e;
 // --- 2. LOCALIZADOR ---
 async getFileId() {
 if (!this.msalInstance) await this._ensureMsalReady();
+const token = await this.getToken(); // fija/valida la cuenta activa
 if (this.fileId) return this.fileId;
-const cached = localStorage.getItem("aidanai_file_id");
+const cached = this.accountId ? localStorage.getItem("aidanai_file_id:" + this.accountId) : null;
 if(cached) { this.fileId = cached; return cached; }
-const token = await this.getToken();
 // Busca aidanai-ctas.xlsx en la raíz
 const res = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx", {
 headers: { Authorization: `Bearer ${token}` }
 }, 30000);
 if (res.ok) {
 const data = await res.json();
-this.fileId = data.id;
-localStorage.setItem("aidanai_file_id", data.id);
+this._guardarFileId(data.id);
 return data.id;
 } else {
 // 🔒 ROBUSTEZ: Si el archivo no existe (404), limpiamos la caché para no quedar
 // atascados con un ID obsoleto (ej: tras borrar y recrear el archivo manualmente).
-localStorage.removeItem("aidanai_file_id");
-this.fileId = null;
+this._guardarFileId(null);
 this.lastETag = null;
+this._ultimaDescarga = null;
 throw new Error("❌ No encuentro 'aidanai-ctas.xlsx' en tu OneDrive. Asegúrate de que el archivo existe en la raíz.");
 }
 }
@@ -4371,29 +4791,42 @@ async descargarDatosBinario() {
 if(window.mostrarEstado) notify("📥 Leyendo nube (Modo Binario)...", "loading");
 const token = await this.getToken();
 let id = await this.getFileId();
-let [resMeta, resContent] = await Promise.all([
-window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }, 30000),
-window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } }, 60000)
-]);
-// Si el ID cacheado falla, buscamos el archivo nuevo
-if (resContent.status === 404) {
-localStorage.removeItem("aidanai_file_id");
-this.fileId = null;
-id = await this.getFileId();
-const retryRes = await Promise.all([
-window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }, 30000),
-window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } }, 60000)
-]);
-resMeta = retryRes[0];
-resContent = retryRes[1];
+// El eTag debe corresponder al contenido realmente procesado:
+// metadatos -> contenido -> metadatos. Si el eTag cambió entre
+// medias, alguien escribió durante la descarga y se reintenta.
+let arrayBuffer = null;
+let eTagVerificado = null;
+for (let intento = 0; intento < 3 && !arrayBuffer; intento++) {
+    const metaAntes = await window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }, 30000);
+    if (metaAntes.status === 404) {
+        this._guardarFileId(null);
+        this.lastETag = null;
+        this._ultimaDescarga = null;
+        id = await this.getFileId();
+        continue;
+    }
+    if (!metaAntes.ok) throw new Error("Error leyendo metadatos de OneDrive (" + metaAntes.status + ")");
+    const eTagAntes = (await metaAntes.json()).eTag || null;
+    const resContent = await window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`, { headers: { Authorization: `Bearer ${token}` } }, 60000);
+    if (resContent.status === 404) {
+        this._guardarFileId(null);
+        this.lastETag = null;
+        this._ultimaDescarga = null;
+        id = await this.getFileId();
+        continue;
+    }
+    if (!resContent.ok) throw new Error("Error descargando desde OneDrive (" + resContent.status + ")");
+    const buf = await resContent.arrayBuffer();
+    const metaDespues = await window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=eTag`, { headers: { Authorization: `Bearer ${token}` } }, 30000);
+    const eTagDespues = metaDespues.ok ? ((await metaDespues.json()).eTag || null) : null;
+    if (eTagAntes && eTagDespues && eTagAntes !== eTagDespues) continue; // cambió durante la descarga
+    arrayBuffer = buf;
+    eTagVerificado = eTagDespues || eTagAntes;
 }
-if (resMeta.ok) {
-const metaJson = await resMeta.json();
-this.lastETag = metaJson.eTag || null;
-}
-if (!resContent.ok) throw new Error(`Error descargando desde OneDrive`);
-const arrayBuffer = await resContent.arrayBuffer();
-// Cargamos SheetJS en paralelo con la lectura del Worker (ahorra una espera secuencial)
+if (!arrayBuffer) throw new Error("El archivo de OneDrive está cambiando continuamente. Inténtalo de nuevo en unos segundos.");
+this.lastETag = eTagVerificado;
+// Aún NO es base: la base se fija solo tras parsear y validar el libro.
+this._ultimaDescarga = { accountId: this.accountId, fileId: id, eTag: eTagVerificado, origen: 'nube' };
 const xlsxReadyPromise = window.AppAssets ? window.AppAssets.xlsx() : Promise.resolve();
 let wbWorker = null;
 if (window.AppXlsxWorker) {
@@ -4402,7 +4835,6 @@ catch (workerError) { window.AppLog && AppLog.warn('xlsxWorker.read(nube)', work
 }
 await xlsxReadyPromise;
 if (wbWorker) return wbWorker;
-// CLAVE: cellDates=true obliga a que se lea IGUAL que en el modo local
 return XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
 }
 async loadFile() { return await this.descargarDatosBinario(); }
@@ -4421,7 +4853,15 @@ const headers = {
     'Authorization': `Bearer ${token}`,
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 };
-if (this.lastETag) { headers['If-Match'] = this.lastETag; }
+// Sin base cargada de ESTA cuenta/archivo no se sube nada:
+// un PUT incondicional podría sobrescribir la nube con un
+// Excel local antiguo. Crear un archivo nuevo es createFile().
+if (!window.SyncSeguro || !window.SyncSeguro.puedeGuardarNube(this.accountId, id)) {
+    const errBase = new Error("Antes de guardar en la nube debes descargar primero el Excel de OneDrive. No se ha subido nada.");
+    errBase.code = 'SIN_BASE_NUBE';
+    throw errBase;
+}
+headers['If-Match'] = window.SyncSeguro.base().eTag;
 // Timeout adaptativo seguro (mín. 15s para evitar cortes prematuros en móvil 4G)
 const controller = new AbortController();
 const timeoutId = setTimeout(() => controller.abort(), Math.max(15000, Math.ceil(byteSize / 40)));
@@ -4440,13 +4880,14 @@ try {
         return await this.saveFile(blob, _fileName, true);
     }
     if (response.status === 404) {
-        localStorage.removeItem("aidanai_file_id");
-        this.fileId = null;
+        this._guardarFileId(null);
         this.lastETag = null;
+        this._ultimaDescarga = null;
+        if (window.SyncSeguro) window.SyncSeguro.invalidarBase();
         throw new Error("Archivo no encontrado en OneDrive.");
     }
     if (response.status === 412) {
-        this.lastETag = null;
+        // La base se conserva: es la referencia para fusionar a tres bandas.
         throw { code: 'CONFLICT_412', message: "⚠️ Conflicto detectado" };
     }
     if (!response.ok) throw new Error("Error al subir (" + response.status + ")");
@@ -4481,9 +4922,9 @@ try {
 async addRowToTable(values, tableName) {
 try {
 await new Promise(r => setTimeout(r, 50));
-if (typeof window.guardarUniversal === 'function') {
-await window.guardarUniversal();
-}
+if (typeof window.guardarUniversal !== 'function') throw new Error('Guardado no disponible.');
+const _okAddRow = await window.guardarUniversal();
+if (!_okAddRow) throw new Error('No se pudo guardar en la nube. Los cambios quedan pendientes.');
 } catch (e) {
 if (typeof notify === 'function') {
 notify('⚠️ Error al guardar en la nube. Revisa la conexión.', 'error');
@@ -4495,7 +4936,7 @@ throw e; // Propagar para que el llamador pueda reaccionar
 async createFile(fileName, blob) {
 const token = await this.getToken();
 const response = await window.fetchWithTimeout(
-`https://graph.microsoft.com/v1.0/me/drive/root:/${fileName}:/content`,
+`https://graph.microsoft.com/v1.0/me/drive/root:/${fileName}:/content?@microsoft.graph.conflictBehavior=fail`,
 {
 method: 'PUT',
 headers: {
@@ -4505,11 +4946,12 @@ headers: {
 body: blob
 }, 60000
 );
+if (response.status === 409) throw new Error("El archivo ya existe en OneDrive: no se ha sobrescrito. Descárgalo primero.");
 if (!response.ok) throw new Error("Error al crear archivo");
 const data = await response.json();
-this.fileId = data.id;
-localStorage.setItem("aidanai_file_id", data.id);
-this.lastETag = response.headers.get('ETag') || response.headers.get('etag') || null;
+this._guardarFileId(data.id);
+this.lastETag = data.eTag || response.headers.get('ETag') || response.headers.get('etag') || null;
+this._ultimaDescarga = { accountId: this.accountId, fileId: data.id, eTag: this.lastETag, origen: 'nube' };
 return data;
 }
 }
@@ -4532,9 +4974,13 @@ async function iniciarSistema() {
             window.detenerAnimacionCargaNumeros();
         }
 
-        procesarLibroLeido(wb); 
+        await procesarLibroLeido(wb, { origen: 'nube', baseMeta: oneDrive._ultimaDescarga });
         // ÉXITO: Activamos modo nube
         cambiarModo('cloud');
+        // Pendientes del journal reaplicados: subirlos ahora que hay base.
+        if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && typeof window.guardarUniversal === 'function') {
+            window.guardarUniversal(undefined, { skipEmit: true }).catch(() => {});
+        }
         if(barra) barra.innerText = "✅ Sincronizado";
     } catch (error) {
         
@@ -4610,6 +5056,14 @@ const FMT_NUM  = window.FinanceModel.format.raw.numMin2; // minFrac:2, SIN maxFr
 const FMT_EUR2 = window.FinanceModel.format.raw.eur2;
 function cambiarModo(modo) {
     window.modoNube = (modo === 'cloud');
+    // Pasar a nube sin haber descargado no autoriza a subir el
+    // estado actual (podría ser un Excel local antiguo).
+    if (modo === 'cloud' && window.SyncSeguro) {
+        const b = window.SyncSeguro.base();
+        if (!b || b.origen !== 'nube') {
+            if (typeof notify === 'function') notify('☁️ Descarga primero el Excel de OneDrive antes de guardar en la nube.', 'warning');
+        }
+    }
 // 🐛 FIX: Mantenemos tus clases perfectas y solo añadimos 'active' para iluminar el seleccionado
 document.getElementById('mode-local').className = modoNube ? 'btn-mini-head tool-yellow' : 'btn-mini-head tool-yellow active';
 document.getElementById('mode-cloud').className = modoNube ? 'btn-mini-head tool-blue active' : 'btn-mini-head tool-blue';
@@ -4637,7 +5091,7 @@ if(forzarManual) notify("🛡️ Asegurando datos...", "loading");
 const token = await oneDrive.getToken();
 const fileId = await oneDrive.getFileId();
 // Usamos el ID de carpeta cacheado si existe para evitar un GET innecesario
-let folderId = oneDrive.backupFolderId || localStorage.getItem('aidanai_backup_folder_id');
+let folderId = oneDrive.backupFolderId;
 const resolverCarpetaBackup = async () => {
     const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
     const resSearch = await window.fetchWithTimeout(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } }, 30000);
@@ -4655,8 +5109,7 @@ const resolverCarpetaBackup = async () => {
 };
 if (!folderId) {
     folderId = await resolverCarpetaBackup();
-    oneDrive.backupFolderId = folderId;
-    if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
+    oneDrive._guardarBackupFolderId(folderId);
 }
 const fechaHora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const urlCopy = `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/copy`;
@@ -4667,11 +5120,9 @@ let resCopy = await window.fetchWithTimeout(urlCopy, {
 }, 30000);
 if (resCopy.status === 404) {
     // La carpeta cacheada pudo borrarse manualmente: la resolvemos y reintentamos una vez
-    localStorage.removeItem('aidanai_backup_folder_id');
-    oneDrive.backupFolderId = null;
+    oneDrive._guardarBackupFolderId(null);
     folderId = await resolverCarpetaBackup();
-    oneDrive.backupFolderId = folderId;
-    if (folderId) localStorage.setItem('aidanai_backup_folder_id', folderId);
+    oneDrive._guardarBackupFolderId(folderId);
     resCopy = await window.fetchWithTimeout(urlCopy, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -4751,8 +5202,10 @@ async function cargarDesdeNube(esSilencioso = false) {
         // --- FIN MEJORA ---
         // AHORA: oneDrive.loadFile devuelve el Workbook YA PROCESADO (Rápido)
         const wb = await oneDrive.loadFile();
-        // Pasamos el libro directamente a tu procesador
-        procesarLibroLeido(wb);
+        await procesarLibroLeido(wb, { origen: 'nube', baseMeta: oneDrive._ultimaDescarga });
+        if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && typeof window.guardarUniversal === 'function') {
+            window.guardarUniversal(undefined, { skipEmit: true }).catch(() => {});
+        }
         return true;
     } catch (error) {
         throw error;
@@ -4774,12 +5227,12 @@ catch (workerError) { window.AppLog && AppLog.warn('xlsxWorker.read(local)', wor
 await xlsxReadyPromise;
 const data = new Uint8Array(e.target.result);
 const wb = wbWorker || XLSX.read(data, { type: 'array', cellDates: true });
-// Procesamos los datos igual que si vinieran de la nube
-procesarLibroLeido(wb);
+// Origen local: esta base NO autoriza guardar en la nube.
+await procesarLibroLeido(wb, { origen: 'local' });
 notify('✅ Archivo Local Cargado', 'success');
 vibrar('ingreso'); // Feedback táctil
 } catch (error) {
-notify('❌ Error al leer el Excel', 'error');
+notify('❌ ' + (error && error.message ? error.message : 'Error al leer el Excel'), 'error');
 }
 };
 reader.onerror = () => {
@@ -4792,193 +5245,325 @@ reader.readAsArrayBuffer(blob);
 // ==========================================
 window.procesarLibroLeido = async function(wb, opts) {
 const _silencioso = !!(opts && opts.silencioso);
+const _origen = (opts && opts.origen) || 'local';
+const _baseMeta = (opts && opts.baseMeta) || null;
+const _esConflicto = !!(opts && opts.esConflicto);
 if (typeof XLSX === 'undefined') {
     if (window.AppAssets && typeof window.AppAssets.xlsx === 'function') {
-        window.AppAssets.xlsx()
-            .then(() => window.procesarLibroLeido(wb))
-            .catch(error => {
-                if (typeof notify === 'function') notify('❌ No se pudo cargar el lector de Excel', 'error');
-            });
-    } else if (typeof notify === 'function') {
-        notify('❌ Lector de Excel no disponible', 'error');
+        await window.AppAssets.xlsx();
+        return window.procesarLibroLeido(wb, opts);
     }
-    return;
+    throw new Error('Lector de Excel no disponible');
 }
 const FM = window.FinanceModel;
-// 1. LIMPIEZA Y PREPARACIÓN
-window.mapaCuentas = {};
-window.listaCuentasConfig = [];
-window.listaConceptosConfig = [];
-window.listaBeneficiariosConfig = [];
-window.datosfijos = []; // <--- NUEVO: Inicializamos almacén de fijos
 const limpiar = FM.texto.limpiar;
 const nuclear = FM.texto.nuclear;
-// 2. LEER HOJA DE CONFIGURACIÓN
-const wsConfigName = wb.SheetNames.find(n => n.toUpperCase().includes("CONFIG"));
+if (!wb || !Array.isArray(wb.SheetNames) || !wb.Sheets) throw new Error('El libro no es válido. No se ha cambiado ningún dato.');
+
+// --- Informe de importación: nada se pierde en silencio ---
+const informe = { invalidas: 0, duplicados: 0, sinId: 0, hojasDesconocidas: [], columnasDesconocidas: [] };
+const esFilaVacia = (fila) => !fila || Object.values(fila).every(v => v === '' || v === null || v === undefined);
+const importeEsValido = (raw) => {
+    if (typeof raw === 'number') return isFinite(raw);
+    const txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return false;
+    if (/^[+-]?0([.,]0+)?\s*(€|EUR)?$/i.test(txt)) return true;
+    return FM.parseMoney(txt) !== 0;
+};
+
+// --- Localizar hojas (sin usar la primera hoja a ciegas) ---
+const nombreHoja = (re) => wb.SheetNames.find(n => re.test(String(n).trim()));
+const wsConfigName = nombreHoja(/CONFIG/i);
+const wsRecName = nombreHoja(/RECURRENTE|FIJO/i);
+const wsCarteraName = nombreHoja(/^CARTERA$/i);
+const wsHistCarteraName = nombreHoja(/HISTORICO.*CARTERA|CARTERA.*HISTORICO/i);
+const wsMetaName = nombreHoja(/^_meta$/i);
+let wsMovsName = nombreHoja(/MOVIMIENTO/i);
+const conocidas = new Set([wsConfigName, wsRecName, wsCarteraName, wsHistCarteraName, wsMetaName, wsMovsName].filter(Boolean));
+informe.hojasDesconocidas = wb.SheetNames.filter(n => !conocidas.has(n));
+const filasDe = (nombre) => nombre ? XLSX.utils.sheet_to_json(wb.Sheets[nombre], { defval: "" }) : [];
+const cabecerasDe = (nombre) => {
+    if (!nombre) return [];
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[nombre], { header: 1, defval: "" });
+    return (aoa[0] || []).map(c => String(c || '').trim()).filter(Boolean);
+};
+if (!wsMovsName) {
+    // Legacy de una sola hoja: solo si sus cabeceras son de movimientos.
+    const candidata = wb.SheetNames.find(n => !conocidas.has(n));
+    const cab = candidata ? cabecerasDe(candidata).map(c => c.toUpperCase()) : [];
+    if (candidata && cab.some(c => c.includes('CUENTA')) && cab.some(c => c.includes('IMPORTE')) && cab.some(c => c.includes('FECHA'))) {
+        wsMovsName = candidata;
+        informe.hojasDesconocidas = informe.hojasDesconocidas.filter(n => n !== candidata);
+    } else {
+        throw new Error('No encuentro la hoja de Movimientos en este Excel. No se ha cambiado ningún dato.');
+    }
+}
+const cabMovs = cabecerasDe(wsMovsName).map(c => c.toUpperCase());
+if (!cabMovs.some(c => c.includes('CUENTA')) || !cabMovs.some(c => c.includes('IMPORTE')) || !cabMovs.some(c => c.includes('FECHA'))) {
+    throw new Error('La hoja de Movimientos no tiene las columnas Cuenta/Importe/Fecha. No se ha cambiado ningún dato.');
+}
+const columnasConocidas = ['ID','FECHA','CUENTA','CONCEPTO','IMPORTE','DESCRIPCION','DESCRIPCIÓN','DETALLE','BENEFICIARIO','TIPO'];
+informe.columnasDesconocidas = cabecerasDe(wsMovsName).filter(c => !columnasConocidas.includes(c.toUpperCase()));
+const conocidasPorHoja = [
+    [wsConfigName, ['CUENTA','TIPO','CATEGORIA','ES_INVERSION','INVERSION','CONCEPTO','BENEFICIARIO','SEC_PIN_HASH']],
+    [wsRecName, ['ID','PROXIMA_FECHA','FRECUENCIA','DIAS_SEMANA','TIPO_REGLA','CUENTA','CUENTA_DESTINO','IMPORTE','CONCEPTO','BENEFICIARIO','DESCRIPCION']],
+    [wsCarteraName, ['ID','TICKER','NOMBRE','TIPO','CUENTA','CANTIDAD','PRECIO_COMPRA','PRECIO_ACTUAL','PRECIO_FUENTE','PRECIO_ACTUALIZADO','FECHA_COMPRA','NOTAS']],
+    [wsHistCarteraName, ['FECHA','VALOR','COSTE']]
+];
+conocidasPorHoja.forEach(([nombre, conocidas]) => {
+    if (!nombre) return;
+    cabecerasDe(nombre).forEach(c => {
+        if (!conocidas.includes(c.toUpperCase())) informe.columnasDesconocidas.push(nombre + ':' + c);
+    });
+});
+
+// --- Parseo a estructuras temporales (el estado global no se toca) ---
+const estado = {
+    movimientos: [], fijos: [], cartera: [], historico: [],
+    config: { cuentas: {}, conceptos: [], beneficiarios: [] }
+};
+let pinHashLeido = '';
 if (wsConfigName) {
-const wsConfig = wb.Sheets[wsConfigName];
-const datosConfig = XLSX.utils.sheet_to_json(wsConfig, { defval: "" });
-if (datosConfig.length > 0) {
-const row0 = datosConfig[0];
-const keys = Object.keys(row0);
-const keyCuenta = keys.find(k => k.toUpperCase().includes("CUENTA"));
-const keyTipo = keys.find(k => k.toUpperCase().includes("TIPO") || k.toUpperCase().includes("CATEGORIA"));
-const keyInv = keys.find(k => k.toUpperCase().includes("INVERSION"));
-const keyConcepto = keys.find(k => k.toUpperCase().includes("CONCEPTO"));
-const keyBenef = keys.find(k => k.toUpperCase().includes("BENEFICIARIO"));
-// --- LECTURA DIRECTA DE SEGURIDAD EXCEL ---
-const keyPin = keys.find(k => k.toUpperCase().includes("SEC_PIN_HASH"));
-if (keyPin && datosConfig[0][keyPin]) {
-    try { localStorage.setItem('aidanai_pw_v3', String(datosConfig[0][keyPin]).trim()); } catch(e) { window.AppLog && AppLog.warn('cargarPinDesdeExcel', e); }
+    const datosConfig = filasDe(wsConfigName);
+    if (datosConfig.length > 0) {
+        const keys = Object.keys(datosConfig[0]);
+        const keyCuenta = keys.find(k => k.toUpperCase().includes("CUENTA"));
+        const keyTipo = keys.find(k => k.toUpperCase().includes("TIPO") || k.toUpperCase().includes("CATEGORIA"));
+        const keyInv = keys.find(k => k.toUpperCase().includes("INVERSION"));
+        const keyConcepto = keys.find(k => k.toUpperCase().includes("CONCEPTO"));
+        const keyBenef = keys.find(k => k.toUpperCase().includes("BENEFICIARIO"));
+        const keyPin = keys.find(k => k.toUpperCase().includes("SEC_PIN_HASH"));
+        if (keyPin && datosConfig[0][keyPin]) pinHashLeido = String(datosConfig[0][keyPin]).trim();
+        datosConfig.forEach(fila => {
+            const ctaRaw = keyCuenta ? fila[keyCuenta] : null;
+            if (ctaRaw) {
+                const nombreCuenta = limpiar(ctaRaw);
+                if (nombreCuenta) {
+                    estado.config.cuentas[nombreCuenta] = {
+                        nombre: nombreCuenta,
+                        tipo: limpiar(keyTipo ? fila[keyTipo] : "SIN TIPO") || "SIN TIPO",
+                        esInversion: ["SI", "SÍ", "YES", "TRUE"].includes(limpiar(keyInv ? fila[keyInv] : "NO")),
+                        idNuclear: nuclear(nombreCuenta)
+                    };
+                }
+            }
+            if (keyConcepto && fila[keyConcepto]) estado.config.conceptos.push(limpiar(fila[keyConcepto]));
+            if (keyBenef && fila[keyBenef]) estado.config.beneficiarios.push(limpiar(fila[keyBenef]));
+        });
+    }
 }
-// ------------------------------------------
-datosConfig.forEach(fila => {
-const ctaRaw = keyCuenta ? fila[keyCuenta] : null;
-if (ctaRaw) {
-const nombreCuenta = limpiar(ctaRaw);
-if(nombreCuenta) {
-const tipoRaw = keyTipo ? fila[keyTipo] : "SIN TIPO";
-const esInvRaw = keyInv ? fila[keyInv] : "NO";
-window.mapaCuentas[nombreCuenta] = {
-nombre: nombreCuenta,
-tipo: limpiar(tipoRaw) || "SIN TIPO",
-esInversion: ["SI", "SÍ", "YES", "TRUE"].includes(limpiar(esInvRaw)),
-idNuclear: nuclear(nombreCuenta)
-};
-window.listaCuentasConfig.push(nombreCuenta);
-}
-}
-if (keyConcepto && fila[keyConcepto]) window.listaConceptosConfig.push(limpiar(fila[keyConcepto]));
-if (keyBenef && fila[keyBenef]) window.listaBeneficiariosConfig.push(limpiar(fila[keyBenef]));
-});
-}
-}
-// 2b. LEER HOJA DE fijos (ACTUALIZADO V3)
-const wsRecName = wb.SheetNames.find(n => n.toUpperCase().includes("RECURRENTE") || n.toUpperCase().includes("FIJO"));
 if (wsRecName) {
-const rawRec = XLSX.utils.sheet_to_json(wb.Sheets[wsRecName]);
-window.datosfijos = rawRec.map(r => FM.fijos.desdeFila(r));
-} else {
-window.datosfijos = [];
+    const idsFijos = new Set();
+    const ocurrenciasFijosSinId = {};
+    filasDe(wsRecName).forEach(r => {
+        if (esFilaVacia(r)) return;
+        const fijo = FM.fijos.desdeFila(r);
+        const rawImporteFijo = (r.IMPORTE !== undefined && r.IMPORTE !== '') ? r.IMPORTE
+            : ((r.Importe !== undefined && r.Importe !== '') ? r.Importe : r.importe);
+        if ((!limpiar(fijo.cuenta) && !limpiar(fijo.concepto)) ||
+            !FM.parseFecha(fijo.fechaProx, null) || !importeEsValido(rawImporteFijo)) {
+            informe.invalidas++; return;
+        }
+        const rawIdFijo = r.ID || r.Id || r.id;
+        if (rawIdFijo === '' || rawIdFijo == null) {
+            informe.sinId++;
+            const partes = ['fijo', limpiar(fijo.cuenta), limpiar(fijo.cuentaDestino),
+                limpiar(fijo.concepto), fijo.importe, FM.fechaISO(FM.parseFecha(fijo.fechaProx, null)),
+                limpiar(fijo.frecuencia), limpiar(fijo.descripcion)];
+            const clave = JSON.stringify(partes);
+            ocurrenciasFijosSinId[clave] = (ocurrenciasFijosSinId[clave] || 0) + 1;
+            fijo.id = window.SyncSeguro.idDeterminista(partes, ocurrenciasFijosSinId[clave]);
+        } else {
+            fijo.id = String(rawIdFijo);
+        }
+        if (idsFijos.has(fijo.id)) { informe.duplicados++; return; }
+        idsFijos.add(fijo.id);
+        estado.fijos.push(fijo);
+    });
 }
-// 3. LEER MOVIMIENTOS
-const wsMovsName = wb.SheetNames.find(n => n.toUpperCase().includes('MOVIMIENTO')) || wb.SheetNames[0];
-const datosRaw = XLSX.utils.sheet_to_json(wb.Sheets[wsMovsName]);
-let mKeyCuenta = "CUENTA";
-if (datosRaw.length > 0) {
-const mKeys = Object.keys(datosRaw[0]);
-mKeyCuenta = mKeys.find(k => k.toUpperCase().includes("CUENTA")) || "CUENTA";
-}
-// 4. PROCESAR Y ENLAZAR (TU SABUESO V3 ORIGINAL - ¡CORREGIDO!)
-window.datos = datosRaw.map(fila => {
-// 🔥 FIX 1 APLICADO: Fallback seguro para entornos sin HTTPS (redes locales, file://)
-const id = fila.ID || fila.Id || fila.id || uuid();
-const rawFecha = fila.FECHA || fila.Fecha || fila.fecha;
-const rawCuenta = fila[mKeyCuenta] || fila.CUENTA || fila.Cuenta || "DESCONOCIDA";
-const cuentaLimpia = limpiar(rawCuenta);
-const cuentaNuclear = nuclear(rawCuenta);
-// --- ALGORITMO DE BÚSQUEDA MEJORADO ---
-let infoCuenta = window.mapaCuentas[cuentaLimpia]; // 1. Coincidencia Exacta
-if (!infoCuenta) {
-// 2. Coincidencia Nuclear
-const matchKey = Object.keys(window.mapaCuentas).find(k =>
-window.mapaCuentas[k].idNuclear === cuentaNuclear
-);
-if (matchKey) infoCuenta = window.mapaCuentas[matchKey];
-}
-if (!infoCuenta) {
-// 3. Coincidencia Parcial Inteligente
-const configKeys = Object.keys(window.mapaCuentas);
-const match = configKeys.find(k => {
-const cNuc = window.mapaCuentas[k].idNuclear;
-if (cNuc.length < 3 || cuentaNuclear.length < 3) return false;
-if ("D"+cNuc === cuentaNuclear || "N"+cNuc === cuentaNuclear) return true;
-if (cNuc === "D"+cuentaNuclear || cNuc === "N"+cuentaNuclear) return true;
-return cNuc.includes(cuentaNuclear) || cuentaNuclear.includes(cNuc);
+// Movimientos con validación fila a fila
+const datosRaw = filasDe(wsMovsName);
+const mKeys = datosRaw.length > 0 ? Object.keys(datosRaw[0]) : [];
+const mKeyCuenta = mKeys.find(k => k.toUpperCase().includes("CUENTA")) || "CUENTA";
+const idsVistos = new Set();
+const ocurrenciasSinId = {};
+datosRaw.forEach(fila => {
+    if (esFilaVacia(fila)) return;
+    const rawCuenta = fila[mKeyCuenta] || fila.CUENTA || fila.Cuenta || "";
+    const cuentaLimpia = limpiar(rawCuenta);
+    const rawFecha = fila.FECHA || fila.Fecha || fila.fecha;
+    const fechaObj = FM.parseFecha(rawFecha, null);
+    const rawImporte = (fila.IMPORTE !== undefined && fila.IMPORTE !== '') ? fila.IMPORTE
+        : ((fila.Importe !== undefined && fila.Importe !== '') ? fila.Importe : fila.importe);
+    if (!cuentaLimpia || cuentaLimpia === 'DESCONOCIDA' || !fechaObj || !importeEsValido(rawImporte)) {
+        informe.invalidas++;
+        return;
+    }
+    let id = fila.ID || fila.Id || fila.id;
+    if (id === '' || id == null) {
+        informe.sinId++;
+        const partes = ['mov', FM.fechaISO(fechaObj), cuentaLimpia, limpiar(fila.CONCEPTO || fila.Concepto),
+            FM.parseMoney(rawImporte), limpiar(fila.DESCRIPCION || fila.Descripcion || fila.Detalle)];
+        const claveOcurrencia = JSON.stringify(partes);
+        ocurrenciasSinId[claveOcurrencia] = (ocurrenciasSinId[claveOcurrencia] || 0) + 1;
+        id = window.SyncSeguro.idDeterminista(partes, ocurrenciasSinId[claveOcurrencia]);
+    }
+    id = String(id);
+    if (idsVistos.has(id)) { informe.duplicados++; return; }
+    idsVistos.add(id);
+    const cuentaNuclear = nuclear(rawCuenta);
+    let infoCuenta = estado.config.cuentas[cuentaLimpia];
+    if (!infoCuenta) {
+        const matchKey = Object.keys(estado.config.cuentas).find(k => estado.config.cuentas[k].idNuclear === cuentaNuclear);
+        if (matchKey) infoCuenta = estado.config.cuentas[matchKey];
+    }
+    if (!infoCuenta) {
+        const match = Object.keys(estado.config.cuentas).find(k => {
+            const cNuc = estado.config.cuentas[k].idNuclear;
+            if (cNuc.length < 3 || cuentaNuclear.length < 3) return false;
+            if ("D" + cNuc === cuentaNuclear || "N" + cNuc === cuentaNuclear) return true;
+            if (cNuc === "D" + cuentaNuclear || cNuc === "N" + cuentaNuclear) return true;
+            return cNuc.includes(cuentaNuclear) || cuentaNuclear.includes(cNuc);
+        });
+        if (match) infoCuenta = estado.config.cuentas[match];
+    }
+    const importe = FM.parseMoney(rawImporte);
+    estado.movimientos.push({
+        id, ts: fechaObj.getTime(), fecha: fechaObj, cuenta: cuentaLimpia,
+        tipoCuenta: infoCuenta ? infoCuenta.tipo : "SIN CLASIFICAR",
+        esInversion: infoCuenta ? infoCuenta.esInversion : false,
+        concepto: limpiar(fila.CONCEPTO || fila.Concepto),
+        importe,
+        descripcion: limpiar(fila.DESCRIPCION || fila.Descripcion || fila.Detalle),
+        beneficiario: limpiar(fila.BENEFICIARIO || fila.Beneficiario),
+        tipo: (function() {
+            const tipoRaw = String(fila.TIPO || fila.Tipo || '').toLowerCase().trim();
+            if (tipoRaw === 'traspaso') return 'traspaso';
+            if (tipoRaw === 'ingreso') return 'ingreso';
+            if (tipoRaw === 'gasto') return 'gasto';
+            const concRaw = String(fila.CONCEPTO || fila.Concepto || '').toUpperCase().trim();
+            if (concRaw.includes('TRASPASO')) return 'traspaso';
+            return importe >= 0 ? 'ingreso' : 'gasto';
+        })()
+    });
 });
-if (match) infoCuenta = window.mapaCuentas[match];
-}
-// Asignación de Tipo
-let tipoFinal = "SIN CLASIFICAR";
-let esInvFinal = false;
-if (infoCuenta) {
-tipoFinal = infoCuenta.tipo;
-esInvFinal = infoCuenta.esInversion;
-}
-// Procesar fecha e importe con el modelo financiero central.
-const fechaObj = FM.parseFecha(rawFecha);
-const rawImporte = fila.IMPORTE || fila.Importe || fila.importe || 0;
-return {
-id: String(id),
-ts: fechaObj.getTime(),
-fecha: fechaObj,
-cuenta: cuentaLimpia,
-tipoCuenta: tipoFinal,
-esInversion: esInvFinal,
-concepto: limpiar(fila.CONCEPTO || fila.Concepto),
-importe: FM.parseMoney(rawImporte),
-descripcion: limpiar(fila.DESCRIPCION || fila.Descripcion || fila.Detalle),
-beneficiario: limpiar(fila.BENEFICIARIO || fila.Beneficiario),
-// ✅ MEJORA: Leer TIPO explícito del Excel primero. Si existe y es válido,
-// se usa directamente. Solo se recurre a la inferencia como último fallback.
-tipo: (function() {
-const tipoRaw = String(fila.TIPO || fila.Tipo || '').toLowerCase().trim();
-if (tipoRaw === 'traspaso') return 'traspaso';
-if (tipoRaw === 'ingreso')  return 'ingreso';
-if (tipoRaw === 'gasto')    return 'gasto';
-// Fallback legacy: inferencia por concepto o signo (Excel sin columna TIPO)
-const concRaw = String(fila.CONCEPTO || fila.Concepto || '').toUpperCase().trim();
-if (concRaw.includes('TRASPASO')) return 'traspaso';
-return (FM.parseMoney(rawImporte) >= 0) ? 'ingreso' : 'gasto';
-})()
-};
-}).filter(d => d.cuenta !== "DESCONOCIDA");
-window.datos.sort((a, b) => b.ts - a.ts);
-// Limpieza de listas
-window.listaCuentasConfig = [...new Set(window.listaCuentasConfig)].sort();
-window.listaConceptosConfig = [...new Set(window.listaConceptosConfig)].sort();
-window.listaBeneficiariosConfig = [...new Set(window.listaBeneficiariosConfig)].sort();
-
-const wsCarteraName = wb.SheetNames.find(n => /^CARTERA$/i.test(n.trim()));
-
+estado.movimientos.sort((a, b) => b.ts - a.ts);
+// Cartera e histórico: hoja ausente = lista vacía (autoritativo),
+// para que borrar la última posición se propague entre dispositivos.
 if (wsCarteraName) {
-    const rawCartera = XLSX.utils.sheet_to_json(wb.Sheets[wsCarteraName], { defval: "" });
-
-    window.datosCartera = rawCartera
-        .map(r => FM.cartera.desdeFila(r))
-        .filter(p => p.ticker || p.nombre);
-
-} else {
-    window.datosCartera = window.datosCartera || [];
+    const idsCartera = new Set();
+    const ocurrenciasCarteraSinId = {};
+    filasDe(wsCarteraName).forEach(r => {
+        if (esFilaVacia(r)) return;
+        const pos = FM.cartera.desdeFila(r);
+        if (!pos.ticker && !pos.nombre) { informe.invalidas++; return; }
+        const rawIdPos = r.ID || r.Id || r.id;
+        if (rawIdPos === '' || rawIdPos == null) {
+            informe.sinId++;
+            const partes = ['cartera', pos.ticker, pos.nombre, pos.tipo, pos.cuenta,
+                pos.cantidad, pos.precioCompra, pos.fechaCompra];
+            const clave = JSON.stringify(partes);
+            ocurrenciasCarteraSinId[clave] = (ocurrenciasCarteraSinId[clave] || 0) + 1;
+            pos.id = window.SyncSeguro.idDeterminista(partes, ocurrenciasCarteraSinId[clave]);
+        } else {
+            pos.id = String(rawIdPos);
+        }
+        if (idsCartera.has(pos.id)) { informe.duplicados++; return; }
+        idsCartera.add(pos.id);
+        estado.cartera.push(pos);
+    });
 }
-// ── MÓDULO CARTERA: Leer hoja HISTORICO_CARTERA ────────────────────────
-const wsHistCarteraName = wb.SheetNames.find(n => /HISTORICO.*CARTERA|CARTERA.*HISTORICO/i.test(n.trim()));
 if (wsHistCarteraName) {
-  const rawHist = XLSX.utils.sheet_to_json(wb.Sheets[wsHistCarteraName], { defval: "" });
-  window.historicoCartera = rawHist
-    .map(r => FM.cartera.historicoDesdeFila(r))
-    .filter(h => !isNaN(h.ts))
-    .sort((a,b) => a.ts - b.ts);
-} else {
-  window.historicoCartera = window.historicoCartera || [];
+    const diasHistorico = new Set();
+    filasDe(wsHistCarteraName).forEach(r => {
+        if (esFilaVacia(r)) return;
+        const fechaRaw = r.FECHA || r.Fecha || r.fecha;
+        const fechaHist = FM.parseFecha(fechaRaw, null);
+        if (!fechaHist) { informe.invalidas++; return; }
+        const diaHist = FM.fechaISO(fechaHist);
+        if (diasHistorico.has(diaHist)) { informe.duplicados++; return; }
+        diasHistorico.add(diaHist);
+        const punto = FM.cartera.historicoDesdeFila(r);
+        if (!isNaN(punto.ts)) estado.historico.push(punto);
+    });
+    estado.historico.sort((a, b) => a.ts - b.ts);
+}
+estado.config.pinHash = /^[0-9a-f]{64}$/i.test(pinHashLeido) ? pinHashLeido : '';
+estado.config.conceptos = [...new Set(estado.config.conceptos)].sort();
+estado.config.beneficiarios = [...new Set(estado.config.beneficiarios)].sort();
+
+// --- Confirmaciones antes de aceptar un libro sospechoso ---
+const problemas = [];
+if (informe.invalidas) problemas.push(informe.invalidas + ' fila(s) inválida(s) que se excluirían');
+if (informe.duplicados) problemas.push(informe.duplicados + ' ID(s) duplicado(s) (se conserva la primera fila)');
+const antesMovs = (window.datos || []).length;
+const caidaAnomala = !_esConflicto && antesMovs >= 20 && estado.movimientos.length < antesMovs * 0.5;
+if (caidaAnomala) problemas.push('los movimientos pasarían de ' + antesMovs + ' a ' + estado.movimientos.length);
+if (!_esConflicto && !wsConfigName && window.mapaCuentas && Object.keys(window.mapaCuentas).length) {
+    problemas.push('falta la hoja Configuracion y la configuración actual se perdería');
+}
+if (problemas.length) {
+    if (_silencioso || typeof window.pedirConfirmacion !== 'function') {
+        throw new Error('Importación detenida: ' + problemas.join('; ') + '. No se ha cambiado ningún dato.');
+    }
+    const aceptar = await window.pedirConfirmacion(
+        '⚠️ Revisa este Excel',
+        'Se ha detectado: ' + problemas.join('; ') + '. Si aceptas, el estado actual se sustituirá por este libro. ¿Continuar?',
+        '⚠️'
+    );
+    if (!aceptar) throw new Error('Importación cancelada. No se ha cambiado ningún dato.');
+}
+if (informe.hojasDesconocidas.length || informe.columnasDesconocidas.length) {
+    window._importacionDesconocidos = {
+        hojas: informe.hojasDesconocidas, columnas: informe.columnasDesconocidas
+    };
+    if (!_silencioso && typeof notify === 'function') {
+        const partes = [];
+        if (informe.hojasDesconocidas.length) partes.push('hojas no reconocidas: ' + informe.hojasDesconocidas.join(', '));
+        if (informe.columnasDesconocidas.length) partes.push('columnas no reconocidas: ' + informe.columnasDesconocidas.join(', '));
+        notify('⚠️ ' + partes.join(' · ') + '. Se perderán al guardar desde la app.', 'warning');
+    }
+}
+
+// --- Base + journal + confirmación atómica del estado ---
+const metaBase = _baseMeta || { accountId: null, fileId: null, eTag: null, origen: _origen };
+if (window.SyncSeguro) window.SyncSeguro.fijarBase(metaBase, estado);
+let aplicadas = 0;
+if (window.SyncSeguro && !(opts && opts.sinJournal)) {
+    const resJournal = window.SyncSeguro.aplicarJournal(estado, metaBase);
+    aplicadas = resJournal.aplicadas;
+    if (resJournal.omitidas && !_silencioso && typeof notify === 'function') {
+        notify('⚠️ Hay cambios pendientes de otra cuenta/archivo que no se han mezclado con estos datos.', 'warning');
+    }
+}
+window.mapaCuentas = estado.config.cuentas;
+window.listaCuentasConfig = Object.keys(estado.config.cuentas).sort();
+window.listaConceptosConfig = estado.config.conceptos;
+window.listaBeneficiariosConfig = estado.config.beneficiarios;
+window.datosfijos = estado.fijos;
+window.datos = estado.movimientos;
+window.datosCartera = estado.cartera;
+window.historicoCartera = estado.historico;
+window._configModificadaLocal = window.SyncSeguro
+    ? window.SyncSeguro.cambiosDesdeBase(estado).config : false;
+// Solo se acepta un hash de PIN con formato válido, nunca texto plano.
+const pinHashFinal = (estado.config && estado.config.pinHash) || pinHashLeido;
+if (/^[0-9a-f]{64}$/i.test(pinHashFinal)) {
+    try { localStorage.setItem('aidanai_pw_v3', pinHashFinal); } catch (e) { window.AppLog && AppLog.warn('cargarPinDesdeExcel', e); }
+}
+if (aplicadas && !_silencioso && typeof notify === 'function') {
+    notify('📶 ' + aplicadas + ' cambio(s) pendiente(s) reaplicado(s) sobre los datos cargados.', 'warning');
 }
 if (!_silencioso) {
-    // Actualizar UI de forma reactiva
     window.UIEvents.emitir('datos:actualizados');
-    // ✅ BD cargada: actualizar semáforo según estado de pendientes
     if (window.AppState) {
-        if (window.AppState.hayPendientes()) {
-            window.AppState.actualizarSemaforo('amarillo'); // Hay movimientos sin sincronizar
-        } else {
-            window.AppState.actualizarSemaforo('verde');    // Todo limpio
-        }
+        window.AppState.actualizarSemaforo(window.AppState.hayPendientes() ? 'amarillo' : 'verde');
     }
-    // 🛑 PUNTO CENTRAL: las cifras ya están calculadas y emitidas.
-    // Detenemos la animación de carga (cubre nube, local y refresco silencioso).
     if (typeof window.detenerAnimacionCargaNumeros === 'function') {
         requestAnimationFrame(() => window.detenerAnimacionCargaNumeros());
     }
 }
+return { ok: true, informe, aplicadas };
 };
 // ==========================================
 // IMPRESCINDIBLE: El filtro que usa el Dashboard para sumar
@@ -5806,7 +6391,7 @@ else {
         else if (modoActual === 'gasto' || modoActual === 'pago') vibrar('gasto');
         else vibrar('ingreso');
     }
-    const _enNube = !!(window.modoNube || (typeof oneDrive !== 'undefined' && oneDrive.msalInstance && oneDrive.msalInstance.getAllAccounts().length > 0));
+    const _enNube = !!window.modoNube; // en modo local se guarda local aunque haya sesión MSAL
     if (_enNube) {
         if (typeof notify === 'function') notify("☁️ Sincronizando con OneDrive...", "loading");
         window.guardarUniversal(movimientosParaLocal, { skipEmit: true })
@@ -5819,8 +6404,8 @@ else {
                 window.mostrarToast((err && err.message) || "Error al guardar en la nube", "error");
             });
     } else {
-        await window.guardarUniversal(movimientosParaLocal, { skipEmit: true });
-        window.mostrarToast("Guardado con éxito", "success");
+        const _okLocal = await window.guardarUniversal(movimientosParaLocal, { skipEmit: true });
+        window.mostrarToast(_okLocal ? "Guardado con éxito" : "⚠️ Queda pendiente en este dispositivo", _okLocal ? "success" : "warning");
     }
 } catch (error) {
     // Muestra cualquier error directamente sin pasar por la sala de espera local
@@ -5959,9 +6544,9 @@ if (typeof window._registrarBorradosLocales === 'function') {
 // 3. Verificación
 if (window.datos.length < longitudAntes) {
 // 4. GUARDAR CAMBIOS (Usando la función universal que ya tienes)
+let _okBorrado = true;
 if (typeof window.guardarUniversal === 'function') {
-await window.guardarUniversal();
-// Nota: guardarUniversal ya se encarga de refrescar pantalla y subir a nube
+_okBorrado = await window.guardarUniversal();
 } else {
 // Fallback si no existiera guardarUniversal
 renderizar();
@@ -5969,7 +6554,7 @@ actualizarDashboard();
 }
 // 5. Cerrar modal y avisar
 cerrarModal();
-notify("🗑️ Movimiento eliminado", "success");
+notify(_okBorrado ? "🗑️ Movimiento eliminado" : "⚠️ Borrado pendiente de sincronizar", _okBorrado ? "success" : "warning");
 if(typeof vibrar === 'function') vibrar('error');
 } else {
 notify("❌ No encuentro el movimiento para borrar", "warning");
@@ -6500,7 +7085,7 @@ window._construirPayloadExcel = function(datosMovs) {
 
     // Hoja 4: Cartera
     const listaCartera = window.datosCartera || [];
-    if (listaCartera.length > 0) {
+    { // Siempre presente, aunque esté vacía: el borrado total se propaga
         const aoaCartera = [["ID","TICKER","NOMBRE","TIPO","CUENTA","CANTIDAD","PRECIO_COMPRA","PRECIO_ACTUAL","PRECIO_FUENTE","PRECIO_ACTUALIZADO","FECHA_COMPRA","NOTAS"]];
         for (let i = 0; i < listaCartera.length; i++) {
             const p = window.sanitizarPosicionCartera(listaCartera[i]);
@@ -6515,7 +7100,7 @@ window._construirPayloadExcel = function(datosMovs) {
 
     // Hoja 5: Historico_Cartera
     const listaHist = window.historicoCartera || [];
-    if (listaHist.length > 0) {
+    { // Siempre presente, aunque esté vacía
         const aoaHist = [["FECHA", "VALOR", "COSTE"]];
         for (let i = 0; i < listaHist.length; i++) {
             const h = listaHist[i];
@@ -6527,6 +7112,18 @@ window._construirPayloadExcel = function(datosMovs) {
         }
         sheets.push({ name: "Historico_Cartera", aoa: aoaHist, dateCols: [0], dateFmt: "dd/mm/yyyy" });
     }
+
+    // Hoja _meta: versión de esquema y conteos. La app anterior la
+    // ignora (busca hojas por nombre conocido), así que es compatible.
+    sheets.push({ name: "_meta", aoa: [
+        ["CLAVE", "VALOR"],
+        ["schemaVersion", 2],
+        ["guardadoEn", new Date().toISOString()],
+        ["movimientos", datosMovs.length],
+        ["fijos", listaRec.length],
+        ["cartera", listaCartera.length],
+        ["historico", listaHist.length]
+    ] });
 
     return { sheets };
 };
@@ -6639,6 +7236,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             q.pendingRows.push(...norm);
             if (!window.datos) window.datos = [];
             aplicarFilasEnLista(window.datos, norm);
+            if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
         }
         return new Promise((resolve) => {
             q.pendingResolvers.push(resolve);
@@ -6665,11 +7263,38 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             }
         }
         datosFinales = [...window.datos];
+        // Journal ANTES de intentar guardar: si la app se cierra o
+        // falla la red, las operaciones quedan durables en local.
+        if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
 
-        // --- 2. CONSTRUIR PAYLOAD LIGERO (AOA) Y SUBIR A ONEDRIVE SIN BLOQUEO PBKDF2 ---
-        const usarNube = (window.modoNube || (typeof oneDrive !== 'undefined' && oneDrive.msalInstance && oneDrive.msalInstance.getAllAccounts().length > 0));
+        const clonarEstado = (movs) => JSON.parse(JSON.stringify({
+            movimientos: movs || window.datos || [],
+            fijos: window.datosfijos || [],
+            cartera: window.datosCartera || [],
+            historico: window.historicoCartera || [],
+            config: {
+                cuentas: window.mapaCuentas || {},
+                conceptos: window.listaConceptosConfig || [],
+                beneficiarios: window.listaBeneficiariosConfig || [],
+                pinHash: (function() { try { return localStorage.getItem('aidanai_pw_v3') || ''; } catch (e) { return ''; } })()
+            }
+        }, (k, v) => v instanceof Date ? v.toISOString() : v));
+        let estadoGuardado = clonarEstado(datosFinales);
+
+        // En modo local se guarda local aunque haya sesión MSAL.
+        const usarNube = !!window.modoNube;
         let payload = window._construirPayloadExcel(datosFinales);
         let wboutCache = null;
+        const tombstonesSnapshot = typeof window._obtenerBorradosLocales === 'function' ? window._obtenerBorradosLocales() : {};
+        const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
+        const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
+        const limpiarTumbasConfirmadas = () => {
+            if (typeof window._limpiarBorradosLocales === 'function') window._limpiarBorradosLocales(tombstonesSnapshot);
+            if (typeof window._limpiarBorradosLista === 'function') {
+                window._limpiarBorradosLista('aidanai_borrados_fijos', tombstonesFijosSnapshot);
+                window._limpiarBorradosLista('aidanai_borrados_cartera', tombstonesCarteraSnapshot);
+            }
+        };
 
         if (usarNube) {
             let exito = false;
@@ -6677,115 +7302,124 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             let conflictosResueltos = 0;
             const maxRetries = 3;
             const maxConflictos = 2;
-            const tombstonesSnapshot = typeof window._obtenerBorradosLocales === 'function' ? window._obtenerBorradosLocales() : {};
-            const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
-            const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
             while (!exito && intentos < maxRetries) {
                 try {
                     intentos++;
                     if (!navigator.onLine) throw new Error("Sin conexión a Internet.");
-                    // Serializa y comprime en el Web Worker (fuera del hilo principal)
-                    if (!wboutCache) {
-                        wboutCache = await window._serializarExcelRapido(payload);
-                    }
+                    if (!wboutCache) wboutCache = await window._serializarExcelRapido(payload);
                     await oneDrive.saveFile(wboutCache, "aidanai-ctas.xlsx");
                     exito = true;
                 } catch (e) {
+                    if (e && e.code === 'SIN_BASE_NUBE') throw e; // no reintentar: falta descargar
                     if (e && e.code === 'CONFLICT_412') {
                         if (typeof notify === 'function') notify("🔄 Fusionando datos de la nube...", "loading");
-                        try {
-                            const wbFresco = await oneDrive.loadFile();
+                        // Referencias ANTES de cargar la versión remota:
+                        // base anterior + estado local completo.
+                        const baseAnterior = window.SyncSeguro ? window.SyncSeguro.base() : null;
+                        const hashesBase = baseAnterior ? baseAnterior.hashes : {};
+                        const configHashBase = baseAnterior ? baseAnterior.configHash : null;
+                        const estadoLocal = clonarEstado(datosFinales);
+                        const qNow = window._saveQueueState;
+                        if (qNow && qNow.pendingRows && qNow.pendingRows.length > 0) {
+                            aplicarFilasEnLista(estadoLocal.movimientos, qNow.pendingRows);
+                        }
+                        const wbFresco = await oneDrive.loadFile();
+                        // Esto fija la base a la versión remota recién leída.
+                        await procesarLibroLeido(wbFresco, {
+                            silencioso: true, origen: 'nube',
+                            baseMeta: oneDrive._ultimaDescarga,
+                            esConflicto: true, sinJournal: true
+                        });
+                        const estadoRemoto = clonarEstado(window.datos);
+                        const SS = window.SyncSeguro;
+                        const tumbas = {
+                            movimientos: tombstonesSnapshot,
+                            fijos: tombstonesFijosSnapshot,
+                            cartera: tombstonesCarteraSnapshot,
+                            historico: {}
+                        };
+                        const fusionado = { config: estadoRemoto.config };
+                        let conflictos = [];
+                        SS.ENTIDADES.forEach(entidad => {
+                            const res = SS.fusionarTresBandas(
+                                entidad, hashesBase[entidad] || {},
+                                estadoLocal[entidad], estadoRemoto[entidad], tumbas[entidad]
+                            );
+                            fusionado[entidad] = res.lista;
+                            conflictos = conflictos.concat(res.conflictos);
+                        });
+                        const resConfig = SS.fusionarConfig(configHashBase, estadoLocal.config, estadoRemoto.config);
+                        fusionado.config = resConfig.config;
+                        if (resConfig.conflicto) conflictos.push({ entidad: 'config', id: 'config', local: estadoLocal.config, remoto: estadoRemoto.config });
 
-                            // Guardamos copias locales antes de leer la versión remota
-                            const fijosLocal = window.datosfijos ? JSON.parse(JSON.stringify(window.datosfijos)) : [];
-                            const carteraLocal = window.datosCartera ? JSON.parse(JSON.stringify(window.datosCartera)) : [];
-                            const historicoLocal = window.historicoCartera ? JSON.parse(JSON.stringify(window.historicoCartera)) : [];
-                            const mapaCuentasLocal = window._configModificadaLocal ? JSON.parse(JSON.stringify(window.mapaCuentas || {})) : null;
-                            const conceptosLocal = window._configModificadaLocal ? JSON.parse(JSON.stringify(window.listaConceptosConfig || [])) : null;
-
-                            // silencioso: true evita repintar gráficos/tablas en mitad de la resolución del conflicto
-                            if (typeof procesarLibroLeido === 'function') {
-                                await procesarLibroLeido(wbFresco, { silencioso: true });
-                            }
-
-                            if (mapaCuentasLocal) {
-                                window.mapaCuentas = mapaCuentasLocal;
-                                window.listaCuentasConfig = [...new Set(Object.keys(window.mapaCuentas))].sort();
-                            }
-                            if (conceptosLocal) {
-                                window.listaConceptosConfig = conceptosLocal;
-                            }
-
-                            // Fusión de fijos (local prevalece por ID y respeta borrados locales)
-                            if (fijosLocal.length > 0 || (window.datosfijos && window.datosfijos.length > 0)) {
-                                const borradosFijos = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
-                                const idsFijosLocales = new Set(fijosLocal.map(r => String(r.id || '')));
-                                const mapaFijos = new Map();
-                                (window.datosfijos || []).forEach(r => {
-                                    const rid = String(r.id || '');
-                                    if (rid && (!borradosFijos[rid] || idsFijosLocales.has(rid))) mapaFijos.set(r.id, r);
+                        if (conflictos.length) {
+                            const conservarLocal = (typeof window.pedirConfirmacion === 'function')
+                                ? await window.pedirConfirmacion(
+                                    '⚠️ Conflicto de sincronización',
+                                    conflictos.length + ' registro(s) se han cambiado en este dispositivo y también en la nube. Aceptar = conservar la versión de este dispositivo. Cancelar = conservar la de la nube. La otra versión no se mezclará.',
+                                    '⚠️')
+                                : true;
+                            if (!conservarLocal) {
+                                conflictos.forEach(c => {
+                                    if (c.entidad === 'config') { fusionado.config = c.remoto; return; }
+                                    fusionado[c.entidad] = fusionado[c.entidad].filter(
+                                        r => SS.claveDe(c.entidad, r) !== String(c.id));
+                                    if (c.remoto) fusionado[c.entidad].push(c.remoto);
                                 });
-                                fijosLocal.forEach(r => mapaFijos.set(r.id, r));
-                                window.datosfijos = Array.from(mapaFijos.values());
                             }
-                            // Fusión de cartera (local prevalece por ID y respeta borrados locales)
-                            if (carteraLocal.length > 0 || (window.datosCartera && window.datosCartera.length > 0)) {
-                                const borradosCartera = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
-                                const idsCarteraLocales = new Set(carteraLocal.map(p => String(p.id || '')));
-                                const mapaCartera = new Map();
-                                (window.datosCartera || []).forEach(p => {
-                                    const pid = String(p.id || '');
-                                    if (pid && (!borradosCartera[pid] || idsCarteraLocales.has(pid))) mapaCartera.set(p.id, p);
-                                });
-                                carteraLocal.forEach(p => mapaCartera.set(p.id, p));
-                                window.datosCartera = Array.from(mapaCartera.values());
-                            }
-                            // Fusión de histórico (local prevalece por ts)
-                            if (historicoLocal.length > 0 || (window.historicoCartera && window.historicoCartera.length > 0)) {
-                                const mapaHistorico = new Map();
-                                (window.historicoCartera || []).forEach(h => mapaHistorico.set(h.ts, h));
-                                historicoLocal.forEach(h => mapaHistorico.set(h.ts, h));
-                                window.historicoCartera = Array.from(mapaHistorico.values()).sort((a, b) => a.ts - b.ts);
-                            }
-
-                            // Fusión de movimientos (local prevalece por ID, incluyendo llegadas en cola)
-                            datosFinales = window.fusionarMovimientos(window.datos, datosFinales);
-                            const qNow = window._saveQueueState;
-                            if (qNow && qNow.pendingRows && qNow.pendingRows.length > 0) {
-                                aplicarFilasEnLista(datosFinales, qNow.pendingRows);
-                            }
-                            window.datos = datosFinales;
-                            if (_skipEmit && typeof recalcularSaldosGlobal === 'function') {
-                                recalcularSaldosGlobal();
-                            }
-
-                            // Reconstruimos payload AOA actualizado con todas las hojas fusionadas
-                            payload = window._construirPayloadExcel(datosFinales);
-                            wboutCache = null;
-                            if (conflictosResueltos < maxConflictos) {
-                                conflictosResueltos++;
-                                intentos = Math.max(0, intentos - 1);
-                            }
-                        } catch (syncErr) {
-                            throw new Error("No se pudo resolver el conflicto.");
+                        }
+                        // Confirmar estado fusionado en los globales
+                        // (revivir fechas: el clon JSON las dejó como texto)
+                        SS.ENTIDADES.forEach(entidad => {
+                            fusionado[entidad] = (fusionado[entidad] || []).map(r => SS.revivir(entidad, r));
+                        });
+                        window.datos = fusionado.movimientos;
+                        window.datosfijos = fusionado.fijos;
+                        window.datosCartera = fusionado.cartera;
+                        window.historicoCartera = fusionado.historico;
+                        const cuentasFusionadas = {};
+                        Object.keys(fusionado.config.cuentas || {}).forEach(nombre => {
+                            const c = fusionado.config.cuentas[nombre];
+                            cuentasFusionadas[nombre] = Array.isArray(c)
+                                ? { nombre, tipo: c[0], esInversion: !!c[1], idNuclear: FM.texto.nuclear(nombre) }
+                                : c;
+                        });
+                        window.mapaCuentas = cuentasFusionadas;
+                        window.listaCuentasConfig = Object.keys(cuentasFusionadas).sort();
+                        window.listaConceptosConfig = fusionado.config.conceptos || [];
+                        window.listaBeneficiariosConfig = fusionado.config.beneficiarios || [];
+                        if (/^[0-9a-f]{64}$/i.test(fusionado.config.pinHash || '')) {
+                            try { localStorage.setItem('aidanai_pw_v3', fusionado.config.pinHash); } catch (e) {}
+                        }
+                        datosFinales = window.datos;
+                        estadoGuardado = clonarEstado(datosFinales);
+                        if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
+                        payload = window._construirPayloadExcel(datosFinales);
+                        wboutCache = null;
+                        if (conflictosResueltos < maxConflictos) {
+                            conflictosResueltos++;
+                            intentos = Math.max(0, intentos - 1);
                         }
                     } else {
                         if (intentos < maxRetries && navigator.onLine) await new Promise(r => setTimeout(r, 800));
                     }
                 }
             }
-
             if (!exito) throw new Error("Fallo conexión OneDrive.");
 
-            // Éxito: limpiamos el buzón offline y los borrados sincronizados
-            localStorage.removeItem('aidanai_buzon');
-            window._configModificadaLocal = false;
-            if (typeof window._limpiarBorradosLocales === 'function') window._limpiarBorradosLocales(tombstonesSnapshot);
-            if (typeof window._limpiarBorradosLista === 'function') {
-                window._limpiarBorradosLista('aidanai_borrados_fijos', tombstonesFijosSnapshot);
-                window._limpiarBorradosLista('aidanai_borrados_cartera', tombstonesCarteraSnapshot);
+            // Éxito confirmado: la base pasa a ser lo guardado y el
+            // journal se recalcula (queda solo lo no confirmado).
+            if (window.SyncSeguro) {
+                window.SyncSeguro.fijarBase({
+                    accountId: oneDrive.accountId, fileId: oneDrive.fileId,
+                    eTag: oneDrive.lastETag, origen: 'nube'
+                }, estadoGuardado);
+                window.SyncSeguro.actualizarJournalDesdeEstado();
+                window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
             }
-            if (window.AppState) window.AppState.actualizarSemaforo('verde');
+            limpiarTumbasConfirmadas();
+            if (window.AppState) window.AppState.actualizarSemaforo(
+                window.SyncSeguro && window.SyncSeguro.hayPendientes() ? 'amarillo' : 'verde');
             if (btn) btn.innerHTML = '<span class="material-icons">cloud_done</span> OK';
         } else {
             if (window.AppAssets) await window.AppAssets.xlsx();
@@ -6797,47 +7431,34 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                     return b;
                 })();
             XLSX.writeFile(wb, "aidanai-ctas.xlsx", { compression: true });
-            window._configModificadaLocal = false;
+            if (window.SyncSeguro) {
+                window.SyncSeguro.fijarBase({ accountId: null, fileId: null, eTag: null, origen: 'local' }, estadoGuardado);
+                window.SyncSeguro.actualizarJournalDesdeEstado();
+                window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
+            }
+            limpiarTumbasConfirmadas();
             if (window.AppState) window.AppState.actualizarSemaforo('verde');
         }
 
-        // --- 3. CACHÉ CIFRADO LOCAL EN SEGUNDO PLANO (NO BLOQUEA ONEDRIVE) ---
-        const pinSession = PinSecurity.getSession();
-        if (pinSession && typeof CryptoSystem !== 'undefined' && typeof CryptoSystem.guardarCacheDiferido === 'function') {
-            CryptoSystem.guardarCacheDiferido({
-                movimientos: window.datos,
-                fijos: window.datosfijos || [],
-                config: {
-                    cuentas: window.mapaCuentas || {},
-                    conceptos: window.listaConceptosConfig || [],
-                    beneficiarios: window.listaBeneficiariosConfig || []
-                },
-                fechaGuardado: new Date().toISOString()
-            }, pinSession);
-        }
+        // DATA_ENCRIPTADA ya no se escribe: era una caché que nunca
+        // se restauraba (red de seguridad falsa). El journal durable
+        // es ahora el mecanismo de recuperación offline.
+        try { localStorage.removeItem('DATA_ENCRIPTADA'); } catch (e) {}
 
-        // --- 4. ACTUALIZAR UI LOCAL ---
         if (!_skipEmit && window.UIEvents) window.UIEvents.emitir('datos:actualizados');
         return true;
 
     } catch (errorCritico) {
         exitoGlobal = false;
-        // --- 5. FALLO: BUZÓN DE SALIDA (OFFLINE QUEUE) ---
-        if (filasDelLote && filasDelLote.length > 0) {
-            const buzonAnterior = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
-            filasDelLote.forEach(f => {
-                const idx = buzonAnterior.findIndex(b => (b.id || b.ID) === f.id);
-                if (idx === -1) buzonAnterior.push(f);
-                else buzonAnterior[idx] = f;
-            });
-            localStorage.setItem('aidanai_buzon', JSON.stringify(buzonAnterior));
-            if (typeof notify === 'function') notify("📶 Sin conexión. Guardado offline en espera.", "warning");
-            if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
-            if (!_skipEmit && window.UIEvents) window.UIEvents.emitir('datos:actualizados');
-        } else {
-            if (typeof notify === 'function') notify("⚠️ No se pudo guardar en OneDrive.", "error");
-            if (window.AppState) window.AppState.actualizarSemaforo('rojo');
+        // Fallo: las operaciones quedan en el journal durable.
+        if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
+        if (errorCritico && errorCritico.code === 'SIN_BASE_NUBE') {
+            if (typeof notify === 'function') notify('⚠️ ' + errorCritico.message, 'warning');
+        } else if (typeof notify === 'function') {
+            notify('📶 No se pudo guardar. Los cambios quedan pendientes en este dispositivo.', 'warning');
         }
+        if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
+        if (!_skipEmit && window.UIEvents) window.UIEvents.emitir('datos:actualizados');
         return false;
     } finally {
         // --- 6. LIBERAR MUTEX Y DRENAR COLA COALESCIDA SI LLEGARON CAMBIOS DURANTE LA SUBIDA ---
@@ -7826,12 +8447,8 @@ await PinSecurity.guardarNuevo(newVal, { skipSave: true });
 PinSecurity.setSession(newVal);
 // 6. Re-encriptar el caché local con la nueva contraseña
 try {
-const rawEnc = localStorage.getItem('DATA_ENCRIPTADA');
-if (rawEnc && oldVal) {
-const datos = await CryptoSystem.desencriptar(rawEnc, oldVal);
-const nuevo = await CryptoSystem.encriptar(datos, newVal);
-localStorage.setItem('DATA_ENCRIPTADA', nuevo);
-}
+// La antigua caché cifrada ya no se usa: se elimina al cambiar el PIN.
+localStorage.removeItem('DATA_ENCRIPTADA');
 } catch (e) {
     window.AppLog && AppLog.warn('cambiarPin:reEncriptarCache', e);
 }
@@ -7839,11 +8456,15 @@ localStorage.setItem('DATA_ENCRIPTADA', nuevo);
 if (oldInput) oldInput.value = '';
 if (newInput) newInput.value = '';
 if (confirmInput) confirmInput.value = '';
-notify('✅ PIN actualizado con éxito', 'success');
-// 8. NUEVO: Subir las nuevas llaves a la nube inmediatamente
-if (typeof guardarUniversal === 'function' && window.modoNube) {
-    guardarUniversal();
+// 8. Subir las nuevas llaves a la nube inmediatamente y solo
+// anunciar éxito completo si la subida se confirmó.
+let _okPin = true;
+if (window.modoNube) {
+    _okPin = (typeof guardarUniversal === 'function') ? await guardarUniversal() : false;
 }
+notify(_okPin ? '✅ PIN actualizado con éxito'
+    : '⚠️ PIN cambiado en este dispositivo, pendiente de subir a la nube',
+    _okPin ? 'success' : 'warning');
 };
 // --- CONTROL DEL SEMÁFORO Y SEGURIDAD (V. DEFINITIVA UNIFICADA) ---
 // Acepta AMBOS conjuntos de aliases: {ok, cargando, error} y {verde, naranja, rojo, local}
@@ -8001,7 +8622,8 @@ window.datosfijos = (window.datosfijos || []).filter(r => r.id !== id);
 if (typeof window._registrarBorradosLista === 'function') {
     window._registrarBorradosLista('aidanai_borrados_fijos', id);
 }
-await guardarUniversal();
+const _okBorrarFijo = await guardarUniversal();
+if (!_okBorrarFijo) notify('⚠️ Borrado de regla pendiente de sincronizar', 'warning');
 cargarVistafijos();
 if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
 if (window.AppInitializer && typeof window.AppInitializer.revisarRecibosProximos === 'function') {
@@ -8331,9 +8953,9 @@ if ((frec === 'Diario' || frec === 'Semanal') && diasStr === '') {
         window.datosfijos.push(reglaObj);
     }
 
-    await guardarUniversal();
+    const _okRegla = await guardarUniversal();
     if(typeof cerrarModal === 'function') cerrarModal();
-    notify("✅ Regla fija guardada", "success");
+    notify(_okRegla ? "✅ Regla fija guardada" : "⚠️ Regla pendiente de sincronizar", _okRegla ? "success" : "warning");
     if(typeof cargarVistafijos === 'function') cargarVistafijos();
 };
 // === FIN LÓGICA UNIFICADA fijos ===
@@ -8423,6 +9045,7 @@ window.agregarDesdeRecurrente = async function(idRecurrente, fechaPrevista) {
         const ok = await window.guardarUniversal(movimientosAGuardar);
         if (!ok) {
             regla.fechaProx = fechaAnterior;
+            notify('⚠️ Movimiento fijo pendiente de sincronizar', 'warning');
         }
         cargarVistafijos();
         if (window.AppInitializer && typeof window.AppInitializer.revisarRecibosProximos === 'function') {
@@ -8664,11 +9287,12 @@ window.addEventListener('online', () => {
 notify('📶 Conexión restaurada', 'success');
 if (window.AppState) window.AppState.actualizarSemaforo('verde');
 try {
-    const pendientes = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
-    if (pendientes.length > 0 && window.modoNube && typeof window.guardarUniversal === 'function') {
-        notify('☁️ Sincronizando ' + pendientes.length + ' pendientes...', 'loading');
-        window.guardarUniversal(pendientes).then((ok) => {
+    const hayJournal = window.SyncSeguro ? window.SyncSeguro.hayPendientes() : false;
+    if (hayJournal && window.modoNube && typeof window.guardarUniversal === 'function') {
+        notify('☁️ Sincronizando cambios pendientes...', 'loading');
+        window.guardarUniversal(undefined, { skipEmit: true }).then((ok) => {
             if (ok) notify('✅ Pendientes sincronizados con OneDrive', 'success');
+            else notify('⚠️ Los cambios siguen pendientes en este dispositivo.', 'warning');
         }).catch(() => {});
     }
 } catch (_) { /* noop */ }
@@ -9090,6 +9714,9 @@ sessionStorage.clear();
 if (typeof oneDrive !== 'undefined') {
     if (typeof oneDrive._clearTokenCache === 'function') oneDrive._clearTokenCache();
 }
+// La base de nube deja de ser válida al cerrar sesión; el journal
+// de pendientes se conserva para reaplicarlo al volver a entrar.
+if (window.SyncSeguro) window.SyncSeguro.invalidarBase();
 if (typeof oneDrive !== 'undefined' && oneDrive.msalInstance) {
 // Usamos Redirect en lugar de Popup para garantizar que Chrome/Safari no lo bloqueen
 await oneDrive.msalInstance.logoutRedirect({
@@ -10082,11 +10709,24 @@ window.calcularValoresCartera = function() {
   window.historicoCartera = window.historicoCartera || [];
   const ultPunto = window.historicoCartera[window.historicoCartera.length - 1];
   const ultFechaStr = ultPunto ? window.FinanceModel.fechaISO(new Date(ultPunto.ts)) : null;
+  let historicoCambio = false;
   if (ultFechaStr !== hoyStr && totalValorGlobal > 0) {
     window.historicoCartera.push({ fecha: hoy, ts: hoy.getTime(), valor: totalValorGlobal, coste: totalCosteGlobal });
+    historicoCambio = true;
   } else if (ultFechaStr === hoyStr && ultPunto && totalValorGlobal > 0) {
+    if (Math.round((ultPunto.valor || 0) * 100) !== Math.round(totalValorGlobal * 100) ||
+        Math.round((ultPunto.coste || 0) * 100) !== Math.round(totalCosteGlobal * 100)) {
+      historicoCambio = true;
+    }
     ultPunto.valor = totalValorGlobal;
     ultPunto.coste = totalCosteGlobal;
+  }
+  if (historicoCambio && window.SyncSeguro && window.SyncSeguro.base()) {
+    // Durable sin guardar en nube en cada repintado: journal con debounce.
+    clearTimeout(window._journalHistoricoTimer);
+    window._journalHistoricoTimer = setTimeout(() => {
+      if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
+    }, 800);
   }
 
   if (typeof window.actualizarDashCartera === 'function') {
@@ -10722,11 +11362,11 @@ window.guardarPosicion = async function() {
     window.renderizarCartera();
     if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
 
+    let _okPosicion = true;
     if (typeof window.guardarUniversal === 'function') {
-        await window.guardarUniversal(undefined, { skipEmit: true });
+        _okPosicion = await window.guardarUniversal(undefined, { skipEmit: true });
     }
-
-    window.mostrarToast(`Posición ${ticker} guardada`, "success");
+    window.mostrarToast(_okPosicion ? `Posición ${ticker} guardada` : '⚠️ Posición pendiente de sincronizar', _okPosicion ? "success" : "warning");
     if ("vibrate" in navigator) navigator.vibrate(40);
 };
 
@@ -10741,8 +11381,8 @@ window.borrarPosicion = async function(id) {
   if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
   window.renderizarCartera();
   window.cerrarModalCartera();
-  if (typeof window.guardarUniversal === 'function') await window.guardarUniversal();
-  notify('🗑️ Posición eliminada', 'success');
+  const _okBorrarPos = (typeof window.guardarUniversal === 'function') ? await window.guardarUniversal() : true;
+  notify(_okBorrarPos ? '🗑️ Posición eliminada' : '⚠️ Borrado de posición pendiente de sincronizar', _okBorrarPos ? 'success' : 'warning');
 };
 
 // ── MÓDULO 4: INTEGRACIÓN CON actualizarDashboard ─────────────────────
@@ -10800,8 +11440,11 @@ window.actualizarPreciosAutomatico = async function(modoSilencioso = false) {
             window.calcularValoresCartera();
             window.renderizarCartera();
             if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
-            if (typeof window.guardarUniversal === 'function') await window.guardarUniversal(undefined, { skipEmit: true });
-            if (!modoSilencioso) notify(`✅ Precios actualizados (${actualizados} posiciones cripto)`, "success");
+            const _okPrecios = (typeof window.guardarUniversal === 'function')
+                ? await window.guardarUniversal(undefined, { skipEmit: true }) : true;
+            if (!modoSilencioso) notify(_okPrecios
+                ? `✅ Precios actualizados (${actualizados} posiciones cripto)`
+                : '⚠️ Precios actualizados en pantalla, pendientes de sincronizar', _okPrecios ? "success" : "warning");
         } else {
             if (!modoSilencioso) notify("Todos los precios de criptomonedas ya estaban al día", "info");
         }
@@ -11423,7 +12066,7 @@ window.guardarCuentaConfig = async function() {
 
         const guardadoOk = (typeof window.guardarUniversal === 'function')
             ? await window.guardarUniversal(undefined, { skipEmit: true })
-            : true;
+            : false;
 
         if (typeof notify === 'function') {
             notify(
@@ -11458,7 +12101,7 @@ window.borrarCuentaConfig = async function(nombre) {
 
     const guardadoOk = (typeof window.guardarUniversal === 'function')
         ? await window.guardarUniversal(undefined, { skipEmit: true })
-        : true;
+        : false;
 
     if (typeof notify === 'function') {
         notify(
@@ -11532,7 +12175,7 @@ window.guardarConceptoConfig = async function() {
 
         const guardadoOk = (typeof window.guardarUniversal === 'function')
             ? await window.guardarUniversal(undefined, { skipEmit: true })
-            : true;
+            : false;
 
         if (typeof notify === 'function') {
             notify(
@@ -11565,7 +12208,7 @@ window.borrarConceptoConfig = async function(concepto) {
 
     const guardadoOk = (typeof window.guardarUniversal === 'function')
         ? await window.guardarUniversal(undefined, { skipEmit: true })
-        : true;
+        : false;
 
     if (typeof notify === 'function') {
         notify(
