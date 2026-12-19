@@ -2793,7 +2793,18 @@ window.FinanceModel = (function() {
             if (n > 10000) return fechaDesdeSerialExcel(n);
         }
 
-        let match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        let match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+        if (match) {
+            const fecha = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+            return isNaN(fecha.getTime()) ? fechaFallback(fallback) : fecha;
+        }
+        if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(raw)) {
+            const fechaIsoUtc = new Date(raw);
+            if (!isNaN(fechaIsoUtc.getTime())) {
+                return new Date(fechaIsoUtc.getFullYear(), fechaIsoUtc.getMonth(), fechaIsoUtc.getDate());
+            }
+        }
+        match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
         if (match) {
             const fecha = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
             return isNaN(fecha.getTime()) ? fechaFallback(fallback) : fecha;
@@ -3187,6 +3198,49 @@ window._limpiarBorradosLocales = function(snapshot) {
         });
         if (Object.keys(actual).length === 0) localStorage.removeItem(window._TOMBSTONES_KEY);
         else localStorage.setItem(window._TOMBSTONES_KEY, JSON.stringify(actual));
+    } catch (e) {}
+};
+window._obtenerBorradosLista = function(clave) {
+    try {
+        const raw = JSON.parse(localStorage.getItem(clave) || '{}');
+        const ahora = Date.now();
+        const maxEdadMs = 7 * 24 * 60 * 60 * 1000;
+        const limpio = {};
+        let cambio = false;
+        Object.keys(raw || {}).forEach(id => {
+            const ts = Number(raw[id]) || 0;
+            if (ahora - ts < maxEdadMs) limpio[id] = ts;
+            else cambio = true;
+        });
+        if (cambio) localStorage.setItem(clave, JSON.stringify(limpio));
+        return limpio;
+    } catch (e) {
+        return {};
+    }
+};
+window._registrarBorradosLista = function(clave, ids) {
+    try {
+        const lista = Array.isArray(ids) ? ids : [ids];
+        if (lista.length === 0) return;
+        const mapa = window._obtenerBorradosLista(clave);
+        const ahora = Date.now();
+        lista.forEach(id => {
+            if (id !== undefined && id !== null && String(id).trim() !== '') {
+                mapa[String(id)] = ahora;
+            }
+        });
+        localStorage.setItem(clave, JSON.stringify(mapa));
+    } catch (e) {}
+};
+window._limpiarBorradosLista = function(clave, snapshot) {
+    try {
+        if (!snapshot || typeof snapshot !== 'object') return;
+        const actual = window._obtenerBorradosLista(clave);
+        Object.keys(snapshot).forEach(id => {
+            if (actual[id] === snapshot[id]) delete actual[id];
+        });
+        if (Object.keys(actual).length === 0) localStorage.removeItem(clave);
+        else localStorage.setItem(clave, JSON.stringify(actual));
     } catch (e) {}
 };
 window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
@@ -5155,11 +5209,15 @@ tEnd = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
 // Rango personalizado
 const rs = document.getElementById('d-start');
 const re = document.getElementById('d-end');
-if (rs && rs.value) tStart = new Date(rs.value).getTime();
+if (rs && rs.value) {
+    const startObj = window.FinanceModel.parseFecha(rs.value);
+    startObj.setHours(0, 0, 0, 0);
+    tStart = startObj.getTime();
+}
 if (re && re.value) {
-const endObj = new Date(re.value);
-endObj.setHours(23, 59, 59, 999);
-tEnd = endObj.getTime();
+    const endObj = window.FinanceModel.parseFecha(re.value);
+    endObj.setHours(23, 59, 59, 999);
+    tEnd = endObj.getTime();
 }
 }
 return { start: tStart, end: tEnd };
@@ -5167,11 +5225,15 @@ return { start: tStart, end: tEnd };
 function verDetalleKPI(tipoObjetivo) {
     const rango = getFechasDashboard();
     limpiarFiltros();
-    if(rango && rango.start) {
-        document.getElementById('f-desde').valueAsDate = new Date(rango.start);
-        document.getElementById('f-hasta').valueAsDate = new Date(rango.end);
-        filtros.desde = document.getElementById('f-desde').value;
-        filtros.hasta = document.getElementById('f-hasta').value;
+    if (rango && rango.start) {
+        const elDesde = document.getElementById('f-desde');
+        const elHasta = document.getElementById('f-hasta');
+        const isoDesde = window.FinanceModel.fechaISO(new Date(rango.start));
+        const isoHasta = (rango.end && rango.end < 9999999999000) ? window.FinanceModel.fechaISO(new Date(rango.end)) : '';
+        if (elDesde) elDesde.value = isoDesde;
+        if (elHasta) elHasta.value = isoHasta;
+        filtros.desde = isoDesde;
+        filtros.hasta = isoHasta;
     }
     filtros.tipo = tipoObjetivo;
     aplicarFiltros();
@@ -5774,7 +5836,7 @@ function recalcularSaldosGlobal() {
 if (_recalculandoSaldos) return;   // ← cortocircuito anti-recursión
 _recalculandoSaldos = true;
 try {
-if (!window.datos || window.datos.length === 0) return;
+if (!Array.isArray(window.datos)) window.datos = [];
 // 1. Ordenamos cronológicamente (Vital para que el saldo tenga sentido histórico)
 window.datos.sort((a, b) => {
 if (a.ts !== b.ts) return a.ts - b.ts;
@@ -6358,11 +6420,16 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             let fechaFinal;
             if (rawFecha instanceof Date && !isNaN(rawFecha.getTime())) {
                 fechaFinal = rawFecha;
-            } else if (typeof rawFecha === 'string' && rawFecha.includes('-')) {
-                const [y, m, d] = rawFecha.split('-').map(Number);
+            } else if (typeof rawFecha === 'string' && rawFecha.includes('T')) {
+                const parsedIso = new Date(rawFecha);
+                fechaFinal = !isNaN(parsedIso.getTime())
+                    ? new Date(parsedIso.getFullYear(), parsedIso.getMonth(), parsedIso.getDate())
+                    : FM.parseFecha(rawFecha || f.ts || Date.now());
+            } else if (typeof rawFecha === 'string' && /^\d{4}-\d{1,2}-\d{1,2}$/.test(rawFecha.trim())) {
+                const [y, m, d] = rawFecha.trim().split('-').map(Number);
                 fechaFinal = new Date(y, m - 1, d);
             } else {
-                fechaFinal = new Date(rawFecha || f.ts || Date.now());
+                fechaFinal = FM.parseFecha(rawFecha || f.ts || Date.now());
             }
             const tsFinal = (typeof f.ts === 'number' && isFinite(f.ts)) ? f.ts : fechaFinal.getTime();
             const imp = FM.parseMoney(f.IMPORTE !== undefined ? f.IMPORTE : (f.importe || 0));
@@ -6445,6 +6512,8 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             const maxRetries = 3;
             const maxConflictos = 2;
             const tombstonesSnapshot = typeof window._obtenerBorradosLocales === 'function' ? window._obtenerBorradosLocales() : {};
+            const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
+            const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
             while (!exito && intentos < maxRetries) {
                 try {
                     intentos++;
@@ -6481,17 +6550,27 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                                 window.listaConceptosConfig = conceptosLocal;
                             }
 
-                            // Fusión de fijos (local prevalece por ID)
+                            // Fusión de fijos (local prevalece por ID y respeta borrados locales)
                             if (fijosLocal.length > 0 || (window.datosfijos && window.datosfijos.length > 0)) {
+                                const borradosFijos = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
+                                const idsFijosLocales = new Set(fijosLocal.map(r => String(r.id || '')));
                                 const mapaFijos = new Map();
-                                (window.datosfijos || []).forEach(r => mapaFijos.set(r.id, r));
+                                (window.datosfijos || []).forEach(r => {
+                                    const rid = String(r.id || '');
+                                    if (rid && (!borradosFijos[rid] || idsFijosLocales.has(rid))) mapaFijos.set(r.id, r);
+                                });
                                 fijosLocal.forEach(r => mapaFijos.set(r.id, r));
                                 window.datosfijos = Array.from(mapaFijos.values());
                             }
-                            // Fusión de cartera (local prevalece por ID)
+                            // Fusión de cartera (local prevalece por ID y respeta borrados locales)
                             if (carteraLocal.length > 0 || (window.datosCartera && window.datosCartera.length > 0)) {
+                                const borradosCartera = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
+                                const idsCarteraLocales = new Set(carteraLocal.map(p => String(p.id || '')));
                                 const mapaCartera = new Map();
-                                (window.datosCartera || []).forEach(p => mapaCartera.set(p.id, p));
+                                (window.datosCartera || []).forEach(p => {
+                                    const pid = String(p.id || '');
+                                    if (pid && (!borradosCartera[pid] || idsCarteraLocales.has(pid))) mapaCartera.set(p.id, p);
+                                });
                                 carteraLocal.forEach(p => mapaCartera.set(p.id, p));
                                 window.datosCartera = Array.from(mapaCartera.values());
                             }
@@ -6529,10 +6608,14 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
 
             if (!exito) throw new Error("Fallo conexión OneDrive.");
 
-            // Éxito: limpiamos el buzón offline
+            // Éxito: limpiamos el buzón offline y los borrados sincronizados
             localStorage.removeItem('aidanai_buzon');
             window._configModificadaLocal = false;
             if (typeof window._limpiarBorradosLocales === 'function') window._limpiarBorradosLocales(tombstonesSnapshot);
+            if (typeof window._limpiarBorradosLista === 'function') {
+                window._limpiarBorradosLista('aidanai_borrados_fijos', tombstonesFijosSnapshot);
+                window._limpiarBorradosLista('aidanai_borrados_cartera', tombstonesCarteraSnapshot);
+            }
             if (window.AppState) window.AppState.actualizarSemaforo('verde');
             if (btn) btn.innerHTML = '<span class="material-icons">cloud_done</span> OK';
         } else {
@@ -7368,7 +7451,10 @@ window.toggleUsuario = function() {
     
     // 4. ACTUALIZACIÓN DE GRÁFICOS (CON RETARDO)
     setTimeout(() => {
-        let datosParaGrafico = window.datosPropietario || window.datos;
+        const datosBase = Array.isArray(window.datos) ? window.datos : [];
+        const datosParaGrafico = (typeof pasaFiltroPropietario === 'function')
+            ? datosBase.filter(m => pasaFiltroPropietario(m))
+            : datosBase;
         if(typeof renderizarGraficoEvolucion === 'function') renderizarGraficoEvolucion(datosParaGrafico);
         if(typeof renderizarSunburstPatrimonio === 'function') renderizarSunburstPatrimonio();
         if(typeof renderTreeMap === 'function') renderTreeMap();
@@ -7442,16 +7528,37 @@ if (tipo === 'traspaso') {
         cuentaDestinoEdit = mov.cuenta;
         detalleLimpio = partes.slice(1).join('|').trim();
     }
+    const asegurarOpcion = (sel, val) => {
+        if (!sel || !val) return;
+        sel.value = val;
+        if (sel.value !== val) {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.text = val;
+            sel.appendChild(opt);
+            sel.value = val;
+        }
+    };
     const selOrigen = document.getElementById('m-cuenta');
     const selDestino = document.getElementById('m-cuenta-destino');
-    if (selOrigen) selOrigen.value = cuentaOrigenEdit;
+    asegurarOpcion(selOrigen, cuentaOrigenEdit);
     if (selOrigen && selDestino) {
         selDestino.innerHTML = selOrigen.innerHTML;
-        selDestino.value = cuentaDestinoEdit;
+        asegurarOpcion(selDestino, cuentaDestinoEdit);
     }
     document.getElementById('m-desc').value = detalleLimpio;
 } else {
-    document.getElementById('m-cuenta').value = mov.cuenta;
+    const selCuenta = document.getElementById('m-cuenta');
+    if (selCuenta) {
+        selCuenta.value = mov.cuenta;
+        if (selCuenta.value !== mov.cuenta && mov.cuenta) {
+            const opt = document.createElement('option');
+            opt.value = mov.cuenta;
+            opt.text = mov.cuenta;
+            selCuenta.appendChild(opt);
+            selCuenta.value = mov.cuenta;
+        }
+    }
     document.getElementById('m-desc').value = mov.detalle || mov.descripcion || '';
 }
 document.getElementById('m-concepto').value = mov.concepto;
@@ -7607,8 +7714,8 @@ return;
 }
 // Ordenar por Próxima Fecha
 listaCompleta.sort((a, b) => {
-const dateA = new Date(a.fechaProx || '2099-01-01');
-const dateB = new Date(b.fechaProx || '2099-01-01');
+const dateA = a.fechaProx ? window.FinanceModel.parseFecha(a.fechaProx) : new Date(2099, 0, 1);
+const dateB = b.fechaProx ? window.FinanceModel.parseFecha(b.fechaProx) : new Date(2099, 0, 1);
 return dateA - dateB;
 });
 // 🌟 LA MAGIA AQUÍ: Usamos una etiqueta <section> en lugar de <div>
@@ -7705,9 +7812,9 @@ htmlFinal += `
     </span>
   </div>
 <div style="display: flex; justify-content: space-between; margin-top: 4px; border-top: 1px dotted rgba(255,255,255,0.15); padding-top: 8px;">
-<span onclick="window.editarRecurrente('${Security.escapeHTML(idRecurrente)}')" style="color: #0A84FF; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;"> ✏️ EDITAR </span>
-<span onclick="window.duplicarRecurrente('${Security.escapeHTML(idRecurrente)}')" style="color: #39FF14; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;"> 📄 DUPLICAR </span>
-<span onclick="window.borrarRecurrente('${Security.escapeHTML(idRecurrente)}')" style="color: #FF2E4D; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;"> 🗑️ BORRAR </span>
+<span onclick="window.editarRecurrente('${Security.escapeHTML(window.escapeJsCartera(idRecurrente))}')" style="color: #0A84FF; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;"> ✏️ EDITAR </span>
+<span onclick="window.duplicarRecurrente('${Security.escapeHTML(window.escapeJsCartera(idRecurrente))}')" style="color: #39FF14; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;"> 📄 DUPLICAR </span>
+<span onclick="window.borrarRecurrente('${Security.escapeHTML(window.escapeJsCartera(idRecurrente))}')" style="color: #FF2E4D; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 4px;"> 🗑️ BORRAR </span>
 </div>
 </div>
 `;
@@ -7717,10 +7824,18 @@ contenedor.innerHTML = htmlFinal;
 };
 // Función auxiliar para borrar
 window.borrarRecurrente = async function(id) {
-if(!confirm("¿Eliminar esta regla fija para siempre?")) return;
-window.datosfijos = window.datosfijos.filter(r => r.id !== id);
+const confirmado = await window.pedirConfirmacion('Eliminar regla fija', '¿Eliminar esta regla fija para siempre?', '🗑️');
+if (!confirmado) return;
+window.datosfijos = (window.datosfijos || []).filter(r => r.id !== id);
+if (typeof window._registrarBorradosLista === 'function') {
+    window._registrarBorradosLista('aidanai_borrados_fijos', id);
+}
 await guardarUniversal();
 cargarVistafijos();
+if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
+if (window.AppInitializer && typeof window.AppInitializer.revisarRecibosProximos === 'function') {
+    window.AppInitializer.revisarRecibosProximos();
+}
 }
 // --- FUNCIONES DE ACCIÓN PARA LOS BOTONES NUEVOS ---
 window.editarRecurrente = function(id) {
@@ -7744,8 +7859,19 @@ setTimeout(() => {
 // Rellenar datos
 document.getElementById('m-cantidad').value = Math.abs(regla.importe).toFixed(2).replace('.', ',') + ' €';
 document.getElementById('m-fecha').value = window.FinanceModel.fechaISO(regla.fechaProx);
-document.getElementById('m-cuenta').value = regla.cuenta;
-if(regla.cuentaDestino) document.getElementById('m-cuenta-destino').value = regla.cuentaDestino;
+const asegurarCuentaRec = (sel, val) => {
+    if (!sel || !val) return;
+    sel.value = val;
+    if (sel.value !== val) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.text = val;
+        sel.appendChild(opt);
+        sel.value = val;
+    }
+};
+asegurarCuentaRec(document.getElementById('m-cuenta'), regla.cuenta);
+if (regla.cuentaDestino) asegurarCuentaRec(document.getElementById('m-cuenta-destino'), regla.cuentaDestino);
 document.getElementById('m-concepto').value = regla.concepto;
 document.getElementById('m-beneficiario').value = regla.beneficiario || "";
 document.getElementById('m-desc').value = regla.descripcion || "";
@@ -7775,14 +7901,24 @@ if(titulo) titulo.innerText = "NUEVA REGLA (COPIA)";
 };
 // --- MOTOR DE CALENDARIO (NUEVO) ---
 function calcularSiguienteFecha(fechaActual, frecuencia, diasSemana) {
-let fecha = new Date(fechaActual);
+let fecha = window.FinanceModel.parseFecha(fechaActual, null);
 // Ajuste de seguridad para fechas mal formadas
-if (isNaN(fecha.getTime())) return fechaActual;
+if (!fecha || isNaN(fecha.getTime())) return fechaActual;
 if (frecuencia === 'Mensual') {
+const diaOriginal = fecha.getDate();
+fecha.setDate(1);
 fecha.setMonth(fecha.getMonth() + 1);
+const maxDiaMes = new Date(fecha.getFullYear(), fecha.getMonth() + 1, 0).getDate();
+fecha.setDate(Math.min(diaOriginal, maxDiaMes));
 }
 else if (frecuencia === 'Anual') {
+const diaOriginal = fecha.getDate();
+const mesOriginal = fecha.getMonth();
+fecha.setDate(1);
 fecha.setFullYear(fecha.getFullYear() + 1);
+const maxDiaMes = new Date(fecha.getFullYear(), mesOriginal + 1, 0).getDate();
+fecha.setMonth(mesOriginal);
+fecha.setDate(Math.min(diaOriginal, maxDiaMes));
 }
 else if (frecuencia === 'Semanal') {
     if (diasSemana && diasSemana.trim() !== '') {
@@ -8057,7 +8193,9 @@ window.agregarDesdeRecurrente = async function(idRecurrente, fechaPrevista) {
         return "DN";
     };
 
-    const tsOperacion = new Date(fechaPrevista + 'T12:00:00').getTime();
+    const fechaOpObj = window.FinanceModel.parseFecha(fechaPrevista, new Date());
+    const fechaOpLocal = new Date(fechaOpObj.getFullYear(), fechaOpObj.getMonth(), fechaOpObj.getDate());
+    const tsOperacion = new Date(fechaOpLocal.getFullYear(), fechaOpLocal.getMonth(), fechaOpLocal.getDate(), 12, 0, 0, 0).getTime();
     let movimientosAGuardar = [];
 
     const tipoReglaLimpio = String(regla.tipoRegla || '').toLowerCase().trim();
@@ -8068,7 +8206,7 @@ window.agregarDesdeRecurrente = async function(idRecurrente, fechaPrevista) {
         // Movimiento 1: El dinero sale (Origen)
         movimientosAGuardar.push({
             id: uuid(),
-            fecha: window.FinanceModel.parseFecha(fechaPrevista),
+            fecha: fechaOpLocal,
             cuenta: regla.cuenta,
             concepto: regla.concepto,
             importe: -Math.abs(regla.importe), // Negativo
@@ -8081,7 +8219,7 @@ window.agregarDesdeRecurrente = async function(idRecurrente, fechaPrevista) {
         // Movimiento 2: El dinero entra (Destino)
         movimientosAGuardar.push({
             id: uuid(),
-            fecha: window.FinanceModel.parseFecha(fechaPrevista),
+            fecha: fechaOpLocal,
             cuenta: destinoLimpio,
             concepto: regla.concepto,
             importe: Math.abs(regla.importe), // Positivo
@@ -8094,7 +8232,7 @@ window.agregarDesdeRecurrente = async function(idRecurrente, fechaPrevista) {
         // Movimiento Normal (Gasto o Ingreso)
         movimientosAGuardar.push({
             id: uuid(),
-            fecha: window.FinanceModel.parseFecha(fechaPrevista),
+            fecha: fechaOpLocal,
             cuenta: regla.cuenta,
             concepto: regla.concepto,
             importe: regla.importe,
@@ -8639,7 +8777,7 @@ if (!fechaRec || isNaN(fechaRec.getTime())) return false;
 fechaRec.setHours(12,0,0,0);
 if (typeof window.pasaFiltroPropietario === 'function' && !window.pasaFiltroPropietario({ cuenta: r.cuenta || '', beneficiario: '' })) return false;
 return fechaRec >= hoy && fechaRec <= limite;
-}).sort((a,b) => new Date(a.fechaProx) - new Date(b.fechaProx));
+}).sort((a, b) => window.FinanceModel.parseFecha(a.fechaProx) - window.FinanceModel.parseFecha(b.fechaProx));
 const alertaAntigua = document.getElementById('alerta-recibos-15d');
 if (alertaAntigua) alertaAntigua.remove();
 if (proximos.length > 0) {
@@ -8656,18 +8794,7 @@ saldosSimulados[k] = window.mapaCuentas[k].saldoActual || 0;
 });
 }
 proximos.forEach(p => {
-let fObj;
-if (typeof p.fechaProx === 'number') {
-    fObj = new Date(Math.round((p.fechaProx - 25569) * 86400 * 1000));
-} else {
-    const str = String(p.fechaProx).trim();
-    const parts = str.split('-');
-    if (parts.length === 3 && parts[0].length === 4) {
-        fObj = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
-    } else {
-        fObj = new Date(str);
-    }
-}
+let fObj = window.FinanceModel.parseFecha(p.fechaProx, new Date());
 const diaStr = String(fObj.getDate()).padStart(2, '0');
 const mesStr = String(fObj.getMonth() + 1).padStart(2, '0');
 const fechaCorta = `${diaStr}/${mesStr}`;
@@ -8717,7 +8844,7 @@ html += `
 ${contenido}
 </div>
 <div style="flex-shrink:0;">
-<button onclick="window.agregarDesdeRecurrente('${Security.escapeHTML(window.escapeJsCartera(p.id || p.ID))}', '${Security.escapeHTML(window.escapeJsCartera(String(p.fechaProx ?? '')))}')"
+<button onclick="window.agregarDesdeRecurrente('${Security.escapeHTML(window.escapeJsCartera(p.id || p.ID))}', '${Security.escapeHTML(window.escapeJsCartera(window.FinanceModel.fechaISO(p.fechaProx)))}')"
 style="background:${colorImporte}; border:none; color:#000000; width:26px; height:26px; border-radius:50%; cursor:pointer; display:flex; align-items:center; justify-content:center; box-shadow: 0 0 8px ${colorImporte}80; font-weight:bold;">
 <span class="material-icons" style="font-size:16px;">add</span>
 </button>
@@ -9061,7 +9188,8 @@ window.cerrarModalCartera = function() {
 };
 
 // 3. COMPORTAMIENTO INTELIGENTE DEL FORMULARIO
-window.comportamientoTipoActivo = async function() {
+window.comportamientoTipoActivo = async function(opciones) {
+    const conservarPrecio = !!(opciones && opciones.conservarPrecio);
     const tipoRaw = document.getElementById('cartera-tipo').value;
     const tipo = window.normalizarTipoCartera(tipoRaw);
     const esCripto = window.esCriptoCartera(tipo);
@@ -9082,19 +9210,30 @@ window.comportamientoTipoActivo = async function() {
         if (labelCompra) labelCompra.innerText = 'IMPORTE INVERTIDO (€)';
         if (labelActual) labelActual.innerHTML = 'PRECIO BTC/EUR (€) <span style="font-size:8px;">⚡ API BINANCE</span>';
 
+        const precioPrevio = inputActual ? inputActual.value : '';
+        const tickerInput = document.getElementById('cartera-ticker');
+        const ticker = tickerInput ? tickerInput.value.toUpperCase().trim() : '';
+
+        if (avisoApi) {
+            avisoApi.style.display = 'block';
+            avisoApi.innerHTML = `Valor total = cantidad × precio actual <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Actualizar precio</span>`;
+        }
+
+        // Al editar una posición existente conservamos el precio guardado salvo que el usuario pulse Actualizar
+        if (conservarPrecio && precioPrevio && String(precioPrevio).trim() !== '') {
+            inputActual.readOnly = false;
+            inputActual.style.color = '#39FF14';
+            if (cajaPrecio) cajaPrecio.style.borderColor = 'rgba(0, 184, 255, 0.5)';
+            return;
+        }
+
         // Intentar obtener precio unitario de Binance
         inputActual.readOnly = true;
         inputActual.style.color = "#00B8FF";
         if (cajaPrecio) cajaPrecio.style.borderColor = "rgba(0, 184, 255, 0.5)";
         inputActual.placeholder = "Consultando...";
-        if (avisoApi) {
-    avisoApi.style.display = 'block';
-    avisoApi.innerHTML = `Valor total = cantidad × precio actual <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Actualizar precio</span>`;
-}
 
         let precioUnitario = null;
-        const tickerInput = document.getElementById('cartera-ticker');
-        const ticker = tickerInput ? tickerInput.value.toUpperCase().trim() : '';
         if (ticker === 'BTC') {
             precioUnitario = await window.obtenerPrecioBTC();
         }
@@ -9105,7 +9244,7 @@ window.comportamientoTipoActivo = async function() {
             inputActual.readOnly = false; // permite ajuste manual
             if (avisoApi) avisoApi.innerText = "Precio actualizado desde Binance. Puedes editarlo.";
         } else {
-            inputActual.value = '';
+            if (!conservarPrecio) inputActual.value = '';
             inputActual.placeholder = "Introduce precio manual";
             inputActual.readOnly = false;
             if (avisoApi) avisoApi.innerHTML = `No se pudo conectar con Binance. Introduce el precio manualmente. <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Reintentar</span>`;
@@ -9630,12 +9769,45 @@ window.actualizarChivatoFiltros = function() {
 // ============================================================
 window.ordenCartera = window.ordenCartera || 'valor';
 window.calcularValoresCartera = function() {
+  // Limpiar marcas obsoletas en cuentas que ya no tengan posiciones en cartera
+  const limpiarCuentasSinCartera = (costesActivos) => {
+    if (!window.mapaCuentas) return;
+    Object.keys(window.mapaCuentas).forEach(cta => {
+      const info = window.mapaCuentas[cta];
+      if (info && info.tieneCartera && !Object.prototype.hasOwnProperty.call(costesActivos, cta)) {
+        info.tieneCartera = false;
+        delete info.costeTotal;
+        delete info.valorMercado;
+        delete info.plusvalia;
+      }
+    });
+  };
+
   if (!window.datosCartera || window.datosCartera.length === 0) {
+    limpiarCuentasSinCartera({});
     window.resumenCartera = null;
+    if (typeof window.actualizarDashCartera === 'function') window.actualizarDashCartera();
     return;
   }
 
-  // 📌 NUEVO: filtrar posiciones por usuario activo
+  // Calcular siempre el coste global por cuenta (y limpiar cuentas vacías)
+  const costePorCuentaGlobal = {};
+  let totalCosteGlobal = 0;
+  let totalValorGlobal = 0;
+  window.datosCartera.forEach(posRaw => {
+    const pos = window.sanitizarPosicionCartera(posRaw);
+    const costeTotal = window.getCostePosicionCartera(pos);
+    const valorActual = window.getValorMercadoPosicionCartera(pos);
+    if (window.normalizarTipoCartera(pos.tipo) !== 'AUTOCUSTODIA') {
+      totalCosteGlobal += costeTotal;
+      totalValorGlobal += valorActual;
+    }
+    const cuenta = pos.cuenta ? String(pos.cuenta).toUpperCase().trim() : null;
+    if (cuenta) costePorCuentaGlobal[cuenta] = (costePorCuentaGlobal[cuenta] || 0) + costeTotal;
+  });
+  limpiarCuentasSinCartera(costePorCuentaGlobal);
+
+  // Filtrar posiciones por usuario activo
   const posicionesFiltradas = window.datosCartera.filter(p => {
     if (typeof pasaFiltroPropietario !== 'function') return true;
     return pasaFiltroPropietario({ cuenta: p.cuenta, beneficiario: '' });
@@ -9643,6 +9815,7 @@ window.calcularValoresCartera = function() {
 
   if (posicionesFiltradas.length === 0) {
     window.resumenCartera = null;
+    if (typeof window.actualizarDashCartera === 'function') window.actualizarDashCartera();
     return;
   }
 
@@ -9668,7 +9841,7 @@ window.calcularValoresCartera = function() {
       costePorCuenta[cuenta] = (costePorCuenta[cuenta] || 0) + costeTotal;
       valorPorCuenta[cuenta] = (valorPorCuenta[cuenta] || 0) + valorActual;
     }
-});
+  });
 
   // 🧮 Actualizar cuentas: el saldo contable SIEMPRE será igual al COSTE TOTAL
   if (window.mapaCuentas) {
@@ -9678,14 +9851,12 @@ window.calcularValoresCartera = function() {
       const infoCuenta = window.mapaCuentas[cta];
 
       if (infoCuenta) {
-        // Cuenta ya existente → sobreescribimos saldo con el coste de las posiciones
-        infoCuenta.saldoActual  = coste;          // ← esto es lo que va al patrimonio
-        infoCuenta.costeTotal   = coste;          // coste consolidado de todas sus posiciones
-        infoCuenta.valorMercado = valorCartera;    // nuevo campo para el valor actual de mercado
+        infoCuenta.saldoActual  = coste;
+        infoCuenta.costeTotal   = coste;
+        infoCuenta.valorMercado = valorCartera;
         infoCuenta.plusvalia    = valorCartera - coste;
         infoCuenta.tieneCartera = true;
       } else {
-        // Crear la cuenta dinámicamente (poco común, pero por si acaso)
         window.mapaCuentas[cta] = {
           nombre: cta,
           tipo: 'INVERSIÓN',
@@ -9712,17 +9883,17 @@ window.calcularValoresCartera = function() {
     posiciones: posicionesFiltradas.map(p => window.sanitizarPosicionCartera(p))
   };
 
-  // Actualizar histórico diario (si procede)
+  // Actualizar histórico diario SIEMPRE con el total global (evita corromperlo al filtrar por D/N)
   const hoy = new Date();
   const hoyStr = window.FinanceModel.fechaISO(hoy);
   window.historicoCartera = window.historicoCartera || [];
   const ultPunto = window.historicoCartera[window.historicoCartera.length - 1];
   const ultFechaStr = ultPunto ? window.FinanceModel.fechaISO(new Date(ultPunto.ts)) : null;
-  if (ultFechaStr !== hoyStr && totalValor > 0) {
-    window.historicoCartera.push({ fecha: hoy, ts: hoy.getTime(), valor: totalValor, coste: totalCoste });
-  } else if (ultFechaStr === hoyStr && ultPunto) {
-    ultPunto.valor = totalValor;
-    ultPunto.coste = totalCoste;
+  if (ultFechaStr !== hoyStr && totalValorGlobal > 0) {
+    window.historicoCartera.push({ fecha: hoy, ts: hoy.getTime(), valor: totalValorGlobal, coste: totalCosteGlobal });
+  } else if (ultFechaStr === hoyStr && ultPunto && totalValorGlobal > 0) {
+    ultPunto.valor = totalValorGlobal;
+    ultPunto.coste = totalCosteGlobal;
   }
 
   if (typeof window.actualizarDashCartera === 'function') {
@@ -10255,7 +10426,7 @@ window.editarPosicion = function(id) {
     window.actualizarPreviewPnl();
     // Añadimos esta línea para que el modal se adapte al tipo de activo
     if (typeof window.comportamientoTipoActivo === 'function') {
-        window.comportamientoTipoActivo();
+        window.comportamientoTipoActivo({ conservarPrecio: true });
     }
     setTimeout(() => window.actualizarPreviewPnl(), 100);
   }, 50);
@@ -10370,7 +10541,11 @@ window.borrarPosicion = async function(id) {
   const confirmado = await window.pedirConfirmacion('¿Eliminar posición?', 'Se borrará de tu cartera y del Excel.', '🗑️');
   if (!confirmado) return;
   window.datosCartera = (window.datosCartera || []).filter(p => p.id !== id);
+  if (typeof window._registrarBorradosLista === 'function') {
+    window._registrarBorradosLista('aidanai_borrados_cartera', id);
+  }
   window.calcularValoresCartera();
+  if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
   window.renderizarCartera();
   window.cerrarModalCartera();
   if (typeof window.guardarUniversal === 'function') await window.guardarUniversal();

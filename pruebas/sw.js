@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v5'; // Versión bumpeada para limpiar caché con código MSAL antiguo // Subimos versión
+const CACHE_NAME = 'aidanai-v6'; // Versión bumpeada para limpiar caché y cargar correcciones críticas
 const CACHE_URLS = [
     './', 
     './index.html', 
@@ -35,9 +35,8 @@ self.addEventListener('activate', e => {
     e.waitUntil(
         caches.keys().then(keys =>
             Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
-        )
+        ).then(() => self.clients.claim())
     );
-    self.clients.claim(); 
 });
 
 // 3. INTERCEPTOR DE RED (Fetch) - MODO VELOCIDAD EXTREMA
