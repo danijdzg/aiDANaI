@@ -805,20 +805,12 @@
         .top-widgets { position: fixed; top: calc(150px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 3;
             display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 96vw; pointer-events: none; }
         .top-widgets .widget-pill { position: static; }
-        /* En móvil, tiempo + BTC + batería en una sola fila bajo el reloj, sin amontonarse */
+        /* En móvil, tiempo + BTC en una sola fila bajo el reloj, sin amontonarse */
         @media (max-width: 480px) {
             .top-widgets { flex-wrap: nowrap; width: 98vw; gap: 6px; }
             .top-widgets .widget-pill { padding: 5px 8px; font-size: 0.72rem; gap: 4px; }
             #crypto-ticker { gap: 6px; font-size: 0.72rem; max-width: none; }
-            #battery-widget { font-size: 0.72rem; }
-            .battery__bar { width: 20px; }
         }
-        #battery-widget { font-size: 0.78rem; }
-        .battery__bar { width: 26px; height: 12px; border: 1.5px solid rgba(255,255,255,0.7); border-radius: 3px; position: relative; overflow: hidden; }
-        .battery__bar::after { content: ''; position: absolute; right: -5px; top: 3px; width: 3px; height: 5px; background: rgba(255,255,255,0.7); border-radius: 0 2px 2px 0; }
-        .battery__fill { height: 100%; background: #66bb6a; border-radius: 1px; transition: width 0.6s ease; }
-        .battery__fill--low { background: #ef5350; }
-        .battery__fill--mid { background: #ffb300; }
         #crypto-ticker {
             gap: 14px; font-size: 0.78rem; font-variant-numeric: tabular-nums;
             max-width: 70vw; overflow: hidden;
@@ -884,6 +876,21 @@
         @keyframes wowIn { from { opacity: 0; transform: scale(1.06); filter: blur(10px); } to { opacity: 1; transform: scale(1); filter: blur(0); } }
         .quote-container { box-shadow: 0 10px 40px rgba(0,0,0,0.85), inset 0 0 0 1px rgba(255,255,255,0.25), 0 0 44px rgba(120,140,255,0.38); }
 
+
+        /* ── EFECTO WOW 2 ── */
+        .galaxy-overlay { animation: nebulaDrift 22s ease-in-out infinite alternate, nebulaHue 36s linear infinite; }
+        @keyframes nebulaHue { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(360deg); } }
+        .clock { animation: clockGlow 5s ease-in-out infinite, clockFloat 6s ease-in-out infinite; }
+        @keyframes clockFloat { 0%,100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-5px); } }
+        .top-widgets .widget-pill { box-shadow: 0 0 18px rgba(100,150,255,0.35), inset 0 0 12px rgba(100,150,255,0.10); }
+        .menu-container--active .orbit-item { animation: orbitIn 0.65s cubic-bezier(0.34,1.56,0.64,1) calc(var(--i,0)*70ms) backwards, itemPulse 2.6s ease-in-out calc(var(--i,0)*220ms) infinite; }
+        @keyframes itemPulse { 0%,100% { filter: drop-shadow(0 0 10px var(--glow)); } 50% { filter: drop-shadow(0 0 24px var(--glow)) brightness(1.18); } }
+        .burst-particle { position: fixed; z-index: 1002; width: 8px; height: 8px; border-radius: 50%;
+            pointer-events: none; box-shadow: 0 0 12px currentColor; animation: burstFly 0.9s cubic-bezier(0.1,0.8,0.3,1) forwards; }
+        @keyframes burstFly { from { transform: translate(0,0) scale(1); opacity: 1; }
+            to { transform: translate(var(--dx), var(--dy)) scale(0.15); opacity: 0; } }
+        .fab-button:active .fab-button__img { transform: scale(0.94); }
+
         /* ── ACCESIBILIDAD: MENOS MOVIMIENTO ── */
         @media (prefers-reduced-motion: reduce) {
             .galaxy-overlay,
@@ -938,7 +945,6 @@
         <div class="top-widgets">
             <div id="weather-widget" class="widget-pill" role="status" aria-label="Tiempo actual"></div>
             <div id="crypto-ticker" class="widget-pill" role="status" aria-label="Precio de Bitcoin"></div>
-            <div id="battery-widget" class="widget-pill" role="status" aria-label="Nivel de batería"></div>
         </div>
         <div id="quote-container" class="quote-container quote-container--bottom quote-container--loading">
             <p id="quote-text" class="quote__text">&nbsp;</p>
@@ -1223,6 +1229,30 @@
             bubbleReload:    document.getElementById('bubble-reload'),
             bubbleExternal:  document.getElementById('bubble-external')
         };
+
+            // Explosión de partículas de colores al tocar el botón central.
+            if (elements.fabButton) {
+                elements.fabButton.addEventListener('pointerdown', () => {
+                    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+                    const r = elements.fabButton.getBoundingClientRect();
+                    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                    const colors = ['#ef5350','#ffb300','#66bb6a','#26c6da','#5c6bc0','#ab47bc','#ffffff'];
+                    for (let i = 0; i < 26; i++) {
+                        const sp = document.createElement('span');
+                        sp.className = 'burst-particle';
+                        const ang = (Math.PI * 2 * i) / 26 + Math.random() * 0.3;
+                        const dist = 90 + Math.random() * 130;
+                        sp.style.left = cx + 'px'; sp.style.top = cy + 'px';
+                        sp.style.background = colors[i % colors.length];
+                        sp.style.color = colors[i % colors.length];
+                        sp.style.setProperty('--dx', Math.cos(ang) * dist + 'px');
+                        sp.style.setProperty('--dy', Math.sin(ang) * dist + 'px');
+                        document.body.appendChild(sp);
+                        setTimeout(() => sp.remove(), 950);
+                    }
+                });
+            }
+
 
         // --- ESTADO DE LA APLICACIÓN ---
         const state = {
@@ -1880,23 +1910,6 @@
             loadCrypto();
             setInterval(loadCrypto, 5 * 60 * 1000);
 
-            // Batería del móvil (si el navegador lo permite).
-            const batteryEl = $('battery-widget');
-            if (navigator.getBattery) {
-                navigator.getBattery().then((bat) => {
-                    const render = () => {
-                        const pct = Math.round(bat.level * 100);
-                        const fillCls = pct <= 20 ? ' battery__fill--low' : pct <= 50 ? ' battery__fill--mid' : '';
-                        batteryEl.innerHTML = '<span class="battery__bar"><span class="battery__fill' + fillCls +
-                            '" style="display:block;width:' + pct + '%"></span></span><span>' +
-                            (bat.charging ? '⚡' : '') + pct + '%</span>';
-                        batteryEl.classList.add('widget-pill--visible');
-                    };
-                    render();
-                    bat.addEventListener('levelchange', render);
-                    bat.addEventListener('chargingchange', render);
-                }).catch(() => { /* sin batería disponible */ });
-            }
 
             // Cuenta atrás a Nochebuena/Navidad (solo en diciembre, discreta bajo la fecha).
             const countdownEl = $('clock-countdown');
