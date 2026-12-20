@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-v8'; // Subimos la versión para forzar la actualización
+const CACHE_NAME = 'aidanai-v11'; // Subimos la versión para forzar la actualización
 const urlsToCache = [
   './',
   './index.html',
@@ -48,6 +48,10 @@ self.addEventListener('fetch', event => {
   
   // SOLUCIÓN: Ignorar peticiones de extensiones de Chrome u otros protocolos no soportados
   if (!event.request.url.startsWith('http')) return;
+
+  // Los widgets de tiempo y cripto siempre van a la red, sin caché (datos frescos)
+  if (event.request.url.includes('api.open-meteo.com') ||
+      event.request.url.includes('api.coingecko.com')) return;
 
   event.respondWith(
     caches.open(CACHE_NAME).then(cache => {
