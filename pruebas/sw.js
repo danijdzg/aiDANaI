@@ -1,9 +1,9 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v15'; // 🏷️ v15 · 21-12-2026 — misma versión que window.APP_VERSION en index.html
+const CACHE_NAME = 'aidanai-v16'; // 🏷️ v16 · 21-12-2026 — misma versión que window.APP_VERSION en index.html
 const CACHE_URLS = [
     './', 
     './index.html', 
-    './manifest.json', './icon-192.png', './icon-512.png', './icon-512-maskable.png', './apple-touch-icon.png', './favicon.ico', 
+    './manifest.json', './icon-192-v16.png', './icon-512-v16.png', './icon-512-maskable-v16.png', './apple-touch-icon-v16.png', './favicon.ico', 
     'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
     'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js',
     'https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js',
