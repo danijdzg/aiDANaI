@@ -1,0 +1,57 @@
+// sw.js — aiDANaI-Agenda
+const CACHE_NAME = 'aidanai-agenda-v2';
+const CACHE_URLS = [
+    './',
+    './index.html',
+    './manifest.json',
+    'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+    'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js'
+];
+
+self.addEventListener('install', e => {
+    e.waitUntil(
+        caches.open(CACHE_NAME).then(cache =>
+            Promise.allSettled(CACHE_URLS.map(url => cache.add(url).catch(() => {})))
+        )
+    );
+    self.skipWaiting();
+});
+
+self.addEventListener('activate', e => {
+    e.waitUntil(
+        caches.keys().then(keys =>
+            Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+        )
+    );
+    self.clients.claim();
+});
+
+self.addEventListener('fetch', e => {
+    if (e.request.method !== 'GET') return;
+    const url = e.request.url;
+    // Microsoft y Graph nunca se cachean: datos y sesión siempre frescos
+    if (
+        url.includes('graph.microsoft.com') ||
+        url.includes('login.microsoftonline.com') ||
+        url.includes('login.live.com') ||
+        url.includes('login.microsoft.com')
+    ) return;
+
+    e.respondWith(
+        caches.match(e.request).then(cached => {
+            const red = fetch(e.request).then(res => {
+                if (res && res.status === 200 && res.type !== 'opaque') {
+                    const copia = res.clone();
+                    caches.open(CACHE_NAME).then(c => c.put(e.request, copia));
+                }
+                return res;
+            }).catch(() => {
+                if (e.request.mode === 'navigate') {
+                    return caches.match('./index.html').then(r => r || new Response('Sin conexión', { status: 503 }));
+                }
+                return new Response('Sin conexión', { status: 503 });
+            });
+            return cached || red;
+        })
+    );
+});
