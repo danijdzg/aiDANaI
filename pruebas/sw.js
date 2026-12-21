@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_NAME = 'aidanai-v11'; // Versión actualizada: Network-First para HTML + limpieza de caché
+const CACHE_NAME = 'aidanai-v13'; // Versión actualizada: Network-First para HTML + limpieza de caché
 const CACHE_URLS = [
     './', 
     './index.html', 

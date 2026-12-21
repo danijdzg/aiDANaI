@@ -3549,6 +3549,13 @@ window.SyncSeguro = (function() {
         (remotos || []).forEach(r => { const id = claveDe(entidad, r); if (id) mapaRemoto.set(id, r); });
         const ids = new Set([...Object.keys(baseH), ...mapaLocal.keys(), ...mapaRemoto.keys(), ...Object.keys(tumbas)]);
         const lista = [], conflictos = [];
+        // 🛡️ ANTI-VACIADO: si local viene vacío pero la base tenía registros
+        // y la nube aún los tiene, es casi seguro un estado accidental
+        // (hoja ausente/renombrada, otra copia antigua), no un borrado
+        // intencionado de todo. Se conserva lo remoto; el borrado total
+        // legítimo se propaga guardando el Excel con la hoja vacía.
+        const vaciadoLocalTotal = mapaLocal.size === 0 &&
+            Object.keys(baseH).length > 0 && mapaRemoto.size > 0;
         ids.forEach(id => {
             const enBase = id in baseH;
             const local = mapaLocal.get(id), remoto = mapaRemoto.get(id);
@@ -3562,6 +3569,7 @@ window.SyncSeguro = (function() {
                 : (!!remoto && (!enBase || hashRegistro(entidad, remoto) !== baseH[id]));
             if (localBorrado && remotoBorrado) return;
             if (localBorrado) {
+                if (vaciadoLocalTotal && remoto) { lista.push(remoto); return; }
                 if (remoto && remotoTocado && enBase) {
                     conflictos.push({ entidad, id, local: null, remoto });
                     lista.push(remoto); // provisional: no borrar sin preguntar
@@ -3656,7 +3664,26 @@ window.SyncSeguro = (function() {
             [...cambios[entidad].creados, ...cambios[entidad].editados].forEach(id => {
                 ops.push({ entidad, tipo: 'upsert', id, registro: _clonar(porId.get(id)) });
             });
-            cambios[entidad].borrados.forEach(id => ops.push({ entidad, tipo: 'delete', id }));
+            // 🛡️ ANTI-VACIADO: nunca convertir en deletes durables el
+            // borrado del 100% de una entidad que tenía registros en la
+            // base. Un estado vacío accidental (hoja ausente, carga
+            // fallida) generaría deletes que se reaplicarían en cada
+            // arranque y reborrarían incluso un Excel restaurado.
+            // El borrado total legítimo no necesita el journal: se
+            // propaga al guardar el Excel completo con la hoja vacía.
+            const totalBaseEntidad = Object.keys((_base.hashes || {})[entidad] || {}).length;
+            const borradoTotalEntidad = totalBaseEntidad > 0 &&
+                cambios[entidad].borrados.length >= totalBaseEntidad &&
+                !(est[entidad] || []).length;
+            if (borradoTotalEntidad) {
+                if (typeof notify === 'function' && !(window._avisoBorradoTotalJournal || {})[entidad]) {
+                    window._avisoBorradoTotalJournal = window._avisoBorradoTotalJournal || {};
+                    window._avisoBorradoTotalJournal[entidad] = true;
+                    notify('🛡️ Protección anti-vaciado: no se ha registrado el borrado total de ' + entidad + '. Si era intencionado, guarda en la nube para propagarlo.', 'warning');
+                }
+            } else {
+                cambios[entidad].borrados.forEach(id => ops.push({ entidad, tipo: 'delete', id }));
+            }
         });
         if (cambios.config) ops.push({ entidad: 'config', tipo: 'config', id: 'config', registro: _clonar(configCanonica(est.config)) });
         // Conserva operaciones legacy del buzón que aún no están en el estado.
@@ -3713,9 +3740,36 @@ window.SyncSeguro = (function() {
             ((jb.origen === metaCarga.origen) &&
              (!jb.fileId || !metaCarga.fileId || String(jb.fileId) === String(metaCarga.fileId)) &&
              (!jb.accountId || !metaCarga.accountId || String(jb.accountId) === String(metaCarga.accountId)));
-        const opsAplicables = compatible ? journal.ops : journal.ops.filter(op => op.legacy);
+        let opsAplicables = compatible ? journal.ops : journal.ops.filter(op => op.legacy);
         if (!opsAplicables.length) {
             return { aplicadas: 0, omitidas: journal.ops.length };
+        }
+        // 🛡️ ANTI-VACIADO (recuperación): si el journal trae deletes que
+        // cubren TODOS los registros conocidos de una entidad (2 o más),
+        // se descartan y se limpian del journal en vez de reaplicarlos.
+        // Así, restaurar una copia buena del Excel en OneDrive no se
+        // vuelve a borrar sola al abrir la app. Conservador: un único
+        // delete pendiente sí se respeta (borrado legítimo de 1 registro).
+        let deletesTotalesDescartados = 0;
+        ENTIDADES.forEach(entidad => {
+            const listaEntidad = estado[entidad] || [];
+            if (listaEntidad.length < 2) return;
+            const idsDelete = new Set(opsAplicables
+                .filter(op => op.entidad === entidad && op.tipo === 'delete')
+                .map(op => String(op.id)));
+            if (idsDelete.size < 2) return;
+            const cubreTodo = listaEntidad.every(r => idsDelete.has(claveDe(entidad, r)));
+            if (!cubreTodo) return;
+            deletesTotalesDescartados += idsDelete.size;
+            opsAplicables = opsAplicables.filter(op => !(op.entidad === entidad && op.tipo === 'delete'));
+            journal.ops = journal.ops.filter(op => !(op.entidad === entidad && op.tipo === 'delete'));
+            if (typeof notify === 'function') {
+                notify('🛡️ Se han descartado ' + idsDelete.size + ' borrado(s) pendiente(s) que habrían vaciado ' + entidad + ' por completo.', 'warning');
+            }
+        });
+        if (deletesTotalesDescartados) escribirJournal(journal);
+        if (!opsAplicables.length) {
+            return { aplicadas: 0, omitidas: deletesTotalesDescartados };
         }
         let aplicadas = 0;
         opsAplicables.forEach(op => {
@@ -3744,7 +3798,20 @@ window.SyncSeguro = (function() {
                 aplicadas++;
             }
         });
-        return { aplicadas, omitidas: journal.ops.length - opsAplicables.length };
+        return { aplicadas, omitidas: (journal.ops.length - opsAplicables.length) + deletesTotalesDescartados };
+    }
+    // ¿El journal contiene un borrado total sospechoso? (2+ deletes de
+    // una entidad sin ningún upsert de esa entidad). Se usa para no
+    // auto-guardar al arrancar/reconectar con ese journal.
+    function journalTieneBorradoTotal() {
+        try {
+            const ops = leerJournal().ops;
+            return ENTIDADES.some(entidad => {
+                const deletes = ops.filter(op => op.entidad === entidad && op.tipo === 'delete').length;
+                const upserts = ops.some(op => op.entidad === entidad && op.tipo === 'upsert');
+                return deletes >= 2 && !upserts;
+            });
+        } catch (e) { return false; }
     }
     function idDeterminista(partes, ocurrencia) {
         return 'det-' + hashTexto(JSON.stringify(partes)) + (ocurrencia > 1 ? '-' + ocurrencia : '');
@@ -3754,7 +3821,7 @@ window.SyncSeguro = (function() {
         estadoActual, fijarBase, invalidarBase, base, puedeGuardarNube,
         cambiosDesdeBase, fusionarTresBandas, fusionarConfig,
         leerJournal, escribirJournal, hayPendientes,
-        actualizarJournalDesdeEstado, aplicarJournal, idDeterminista, revivir: _revivir,
+        actualizarJournalDesdeEstado, aplicarJournal, journalTieneBorradoTotal, idDeterminista, revivir: _revivir,
         claveDe, ENTIDADES
     };
 })();
@@ -4980,7 +5047,7 @@ async function iniciarSistema() {
         // ÉXITO: Activamos modo nube
         cambiarModo('cloud');
         // Pendientes del journal reaplicados: subirlos ahora que hay base.
-        if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && typeof window.guardarUniversal === 'function') {
+        if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && !window.SyncSeguro.journalTieneBorradoTotal() && typeof window.guardarUniversal === 'function') {
             window.guardarUniversal(undefined, { skipEmit: true }).catch(() => {});
         }
         if(barra) barra.innerText = "✅ Sincronizado";
@@ -5208,7 +5275,7 @@ async function cargarDesdeNube(esSilencioso = false) {
         // AHORA: oneDrive.loadFile devuelve el Workbook YA PROCESADO (Rápido)
         const wb = await oneDrive.loadFile();
         await procesarLibroLeido(wb, { origen: 'nube', baseMeta: oneDrive._ultimaDescarga });
-        if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && typeof window.guardarUniversal === 'function') {
+        if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && !window.SyncSeguro.journalTieneBorradoTotal() && typeof window.guardarUniversal === 'function') {
             window.guardarUniversal(undefined, { skipEmit: true }).catch(() => {});
         }
         return true;
@@ -5280,8 +5347,12 @@ const importeEsValido = (raw) => {
 const nombreHoja = (re) => wb.SheetNames.find(n => re.test(String(n).trim()));
 const wsConfigName = nombreHoja(/CONFIG/i);
 const wsRecName = nombreHoja(/RECURRENTE|FIJO/i);
-const wsCarteraName = nombreHoja(/^CARTERA$/i);
 const wsHistCarteraName = nombreHoja(/HISTORICO.*CARTERA|CARTERA.*HISTORICO/i);
+// Tolerante: «Cartera», «Cartera (1)», «Mi Cartera»… cualquier hoja que
+// contenga CARTERA y no sea la de histórico. Antes era /^CARTERA$/i y
+// una hoja renombrada hacía leer la cartera como vacía.
+const wsCarteraName = wb.SheetNames.find(n =>
+    /CARTERA/i.test(String(n).trim()) && n !== wsHistCarteraName);
 const wsMetaName = nombreHoja(/^_meta$/i);
 let wsMovsName = nombreHoja(/MOVIMIENTO/i);
 const conocidas = new Set([wsConfigName, wsRecName, wsCarteraName, wsHistCarteraName, wsMetaName, wsMovsName].filter(Boolean));
@@ -5453,8 +5524,12 @@ datosRaw.forEach(fila => {
     });
 });
 estado.movimientos.sort((a, b) => b.ts - a.ts);
-// Cartera e histórico: hoja ausente = lista vacía (autoritativo),
-// para que borrar la última posición se propague entre dispositivos.
+// Cartera e histórico: hoja AUSENTE no es un borrado. Se conserva el
+// estado anterior en memoria y se avisa (ver avisosHojasAusentes).
+// El borrado total legítimo se propaga con la hoja PRESENTE y vacía,
+// que es como guarda esta app. Tratar la ausencia como vaciado fue
+// la causa de que la cartera desapareciera sin causa aparente.
+const avisosHojasAusentes = [];
 if (wsCarteraName) {
     const idsCartera = new Set();
     const ocurrenciasCarteraSinId = {};
@@ -5493,6 +5568,14 @@ if (wsHistCarteraName) {
     });
     estado.historico.sort((a, b) => a.ts - b.ts);
 }
+if (!wsCarteraName) {
+    estado.cartera = (window.datosCartera || []).slice();
+    if (estado.cartera.length) avisosHojasAusentes.push('no viene la hoja Cartera: se conservan las ' + estado.cartera.length + ' posición(es) actuales');
+}
+if (!wsHistCarteraName) {
+    estado.historico = (window.historicoCartera || []).slice();
+    if (estado.historico.length) avisosHojasAusentes.push('no viene la hoja Historico_Cartera: se conserva el histórico actual');
+}
 estado.config.pinHash = /^[0-9a-f]{64}$/i.test(pinHashLeido) ? pinHashLeido : '';
 estado.config.conceptos = [...new Set(estado.config.conceptos)].sort();
 estado.config.beneficiarios = [...new Set(estado.config.beneficiarios)].sort();
@@ -5507,6 +5590,46 @@ if (caidaAnomala) problemas.push('los movimientos pasarían de ' + antesMovs + '
 if (!_esConflicto && !wsConfigName && window.mapaCuentas && Object.keys(window.mapaCuentas).length) {
     problemas.push('falta la hoja Configuracion y la configuración actual se perdería');
 }
+// 🛡️ ANTI-VACIADO simétrico al de movimientos: cartera, fijos e
+// histórico no pueden pasar a 0 (ni caer más del 50% con 20+
+// registros) sin confirmación explícita. Si se cancela, la carga se
+// aborta sin tocar el estado actual.
+if (!_esConflicto) {
+    const entidadesGuardadas = [
+        ['la cartera', (window.datosCartera || []).length, estado.cartera.length],
+        ['los fijos', (window.datosfijos || []).length, estado.fijos.length],
+        ['el histórico de cartera', (window.historicoCartera || []).length, estado.historico.length]
+    ];
+    entidadesGuardadas.forEach(([nombre, antes, ahora]) => {
+        if (antes > 0 && ahora === 0) {
+            problemas.push(nombre + ' pasaría de ' + antes + ' a 0 registros');
+        } else if (antes >= 20 && ahora < antes * 0.5) {
+            problemas.push(nombre + ' pasaría de ' + antes + ' a ' + ahora + ' registros');
+        }
+    });
+    // Validación contra los conteos de la hoja _meta del propio libro:
+    // si _meta dice que había registros y la hoja trae 0 (o menos de
+    // la mitad), el libro está dañado o incompleto aunque no hubiera
+    // estado anterior en memoria con el que comparar.
+    if (wsMetaName) {
+        const conteosMeta = {};
+        filasDe(wsMetaName).forEach(fila => {
+            const clave = String(fila.CLAVE || fila.Clave || '').trim().toLowerCase();
+            const valor = Number(fila.VALOR != null ? fila.VALOR : fila.Valor);
+            if (clave && isFinite(valor)) conteosMeta[clave] = valor;
+        });
+        [['cartera', 'la cartera', estado.cartera.length],
+         ['fijos', 'los fijos', estado.fijos.length],
+         ['historico', 'el histórico de cartera', estado.historico.length]
+        ].forEach(([clave, nombre, ahora]) => {
+            const enMeta = conteosMeta[clave];
+            if (enMeta > 0 && (ahora === 0 || ahora < enMeta * 0.5)) {
+                const msg = 'según la hoja _meta ' + nombre + ' tenía ' + enMeta + ' registro(s) y este libro trae ' + ahora;
+                if (!problemas.some(p => p.includes(nombre))) problemas.push(msg);
+            }
+        });
+    }
+}
 if (problemas.length) {
     if (_silencioso || typeof window.pedirConfirmacion !== 'function') {
         throw new Error('Importación detenida: ' + problemas.join('; ') + '. No se ha cambiado ningún dato.');
@@ -5517,6 +5640,9 @@ if (problemas.length) {
         '⚠️'
     );
     if (!aceptar) throw new Error('Importación cancelada. No se ha cambiado ningún dato.');
+}
+if (avisosHojasAusentes.length && !_silencioso && typeof notify === 'function') {
+    notify('🛡️ ' + avisosHojasAusentes.join(' · ') + '. Al guardar se volverá a escribir la hoja.', 'warning');
 }
 if (informe.hojasDesconocidas.length || informe.columnasDesconocidas.length) {
     window._importacionDesconocidos = {
@@ -9287,7 +9413,7 @@ window.addEventListener('online', () => {
 notify('📶 Conexión restaurada', 'success');
 if (window.AppState) window.AppState.actualizarSemaforo('verde');
 try {
-    const hayJournal = window.SyncSeguro ? window.SyncSeguro.hayPendientes() : false;
+    const hayJournal = window.SyncSeguro ? (window.SyncSeguro.hayPendientes() && !window.SyncSeguro.journalTieneBorradoTotal()) : false;
     if (hayJournal && window.modoNube && typeof window.guardarUniversal === 'function') {
         notify('☁️ Sincronizando cambios pendientes...', 'loading');
         window.guardarUniversal(undefined, { skipEmit: true }).then((ok) => {
