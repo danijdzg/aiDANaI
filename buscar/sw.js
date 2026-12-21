@@ -1,9 +1,10 @@
 // sw.js — aiDANaI-Agenda
-const CACHE_NAME = 'aidanai-agenda-v3';
+const CACHE_NAME = 'aidanai-agenda-v7';
 const CACHE_URLS = [
     './',
     './index.html',
     './manifest.json',
+    './favicon.ico',
     'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
     'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js'
 ];
