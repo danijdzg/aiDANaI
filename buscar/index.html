@@ -453,7 +453,7 @@ h1 .anio{color:var(--cyan);-webkit-text-fill-color:var(--cyan)}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 12">v12</span>
+    <span id="version" aria-label="Versión 13">v13</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -591,7 +591,7 @@ const MSAL_CONFIG = {
   },
   cache: { cacheLocation: "localStorage", storeAuthStateInCookie: true }
 };
-const SCOPES = ["Files.ReadWrite", "User.Read"];
+const SCOPES = ["User.Read", "Files.ReadWrite.All"]; // igual que Cuentas, misma app registrada
 const EXCEL_NOMBRE = "aidanai-agenda.xlsx";
 const HOJA = "Eventos";
 const HOJA_TAREAS = "Tareas";
@@ -1360,6 +1360,22 @@ function marcarPendiente(){
   clearTimeout(temporizadorSubida);
   temporizadorSubida = setTimeout(sincronizar, 600);   // agrupa guardados seguidos
 }
+let ultimoErrorSync = "";
+/* Detalle seguro de un error: solo código HTTP o código MSAL, sin tokens ni correos */
+function detalleError(e){
+  if (!e) return "sin código";
+  const http = [e.status, e.statusCode].find(n => Number.isInteger(n) && n >= 400 && n < 600);
+  if (http) return String(http);
+  const msal = [e.errorCode, e.subError].find(s => typeof s === "string" && /^[a-z0-9_.-]+$/i.test(s));
+  if (msal) return msal;
+  const msg = String(e.message || e);
+  const aad = msg.match(/AADSTS\d+/);
+  if (aad) return aad[0];
+  const codigo = msg.match(/\b([45]\d\d)\b/);
+  if (codigo) return codigo[1];
+  if (/sin sesión/i.test(msg)) return "sin sesión";
+  return "sin código";
+}
 async function sincronizar(){
   if (!cuenta) return false;
   if (subiendo){ otraVez = true; return false; }
@@ -1378,9 +1394,11 @@ async function sincronizar(){
       pintarEstado("err", "⚠️ No subido: quedaría vacío");
       toast("⚠️ No se subió a OneDrive: la agenda quedaría vacía. Tus datos de la nube están a salvo");
     } else {
+      const detalle = detalleError(e); ultimoErrorSync = detalle;
       pintarEstado("err", navigator.onLine
-        ? "Error al sincronizar · se reintentará"
+        ? "Error al sincronizar (" + detalle + ") · se reintentará"
         : "Sin conexión · pendiente de subir");
+      if (navigator.onLine) toast("Error al sincronizar (" + detalle + ") · se reintentará");
     }
     return false;
   } finally {
@@ -1402,11 +1420,12 @@ async function conectarYSincronizar(){
     pendienteNube = true;
     const ok = await sincronizar();
     toast(ok ? "Agenda conectada con OneDrive ☁️"
-             : "Conectada, pero no se pudo guardar en OneDrive");
+             : "Conectada, pero no se pudo guardar en OneDrive (" + (ultimoErrorSync || "sin código") + ")");
   } catch(e){
     console.warn(e);
-    pintarEstado("err", "No se pudo conectar · revisa la URI en Azure");
-    toast("No se pudo conectar con Microsoft");
+    const detalle = detalleError(e);
+    pintarEstado("err", "No se pudo conectar (" + detalle + ")");
+    toast("No se pudo conectar con Microsoft (" + detalle + ")");
   }
 }
 $("btn-nube").onclick = () => { cuenta ? sincronizar() : conectarYSincronizar(); };
@@ -1447,7 +1466,11 @@ document.addEventListener("visibilitychange", () => {
       }
       if (pendienteNube) sincronizar(); else estadoBase();
     }
-  } catch(e){ /* sin sesión o sin red: se sigue en local */ estadoBase(); }
+  } catch(e){
+    /* con sesión pero fallo al descargar: mostrar el código, no un falso «Guardado ✓» */
+    if (cuenta) pintarEstado("err", "Error al sincronizar (" + detalleError(e) + ") · se reintentará");
+    else estadoBase();
+  }
 })();
 </script>
 </body>
