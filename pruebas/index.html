@@ -23,7 +23,10 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v27 · 22-12-2026';
+    window.APP_VERSION = 'v28 · 22-12-2026';
+    window._MODO_PRUEBAS = true; // v28: solo pruebas, réplica propia
+    window._EXCEL_ORIGINAL = 'aidanai-ctas.xlsx';
+    window._EXCEL_REPLICA = 'aidanai-ctas-pruebas.xlsx';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -3352,7 +3355,7 @@ window.sumarDinero = function(a, b) {
 };
 // --- HERRAMIENTA DE FUSIÓN DE DATOS (NUBE + MÓVIL) ---
 // NUEVO: SMART MERGE (Fusión Inteligente Fintech)
-window._TOMBSTONES_KEY = 'aidanai_borrados';
+window._TOMBSTONES_KEY = 'aidanai_borrados_pruebas';
 window._obtenerBorradosLocales = function() {
     try {
         const raw = JSON.parse(localStorage.getItem(window._TOMBSTONES_KEY) || '{}');
@@ -3494,8 +3497,8 @@ window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
 // journal en localStorage de este dispositivo.
 // ============================================================
 window.SyncSeguro = (function() {
-    const JOURNAL_KEY = 'aidanai_journal_v1';
-    const BUZON_KEY = 'aidanai_buzon';
+    const JOURNAL_KEY = 'aidanai_journal_v1_pruebas';
+    const BUZON_KEY = 'aidanai_buzon_pruebas';
     // 🛡️ GUARDA DE ESQUEMA (v19): schemaVersion de _meta que esta app
     // sabe leer y escribir. Si el Excel leído trae una mayor, lo ha
     // guardado una versión más nueva: no se guarda nada encima (se
@@ -4576,7 +4579,7 @@ const PinSecurity = (() => {
 // comparten esta copia, igual que ya comparten el journal.
 // ============================================================
 window.CopiaLocal = (() => {
-    const DB_NOMBRE = 'aidanai-cuentas-copia-local';
+    const DB_NOMBRE = 'aidanai-cuentas-copia-local-pruebas';
     const MAX_DIARIAS = 30;
     const MAX_PREVIAS = 3;
     const ITER_PBKDF2 = 210000;
@@ -5473,7 +5476,7 @@ constructor() {
 // Los IDs cacheados pertenecen a una cuenta concreta: sin cuenta
 // conocida no se reutilizan (podrían ser de otra persona).
 this.accountId = localStorage.getItem("aidanai_account_id") || null;
-this.fileId = this.accountId ? localStorage.getItem("aidanai_file_id:" + this.accountId) : null;
+this.fileId = this.accountId ? localStorage.getItem("aidanai_file_id_pruebas:" + this.accountId) : null;
 this.backupFolderId = this.accountId ? localStorage.getItem("aidanai_backup_folder_id:" + this.accountId) : null;
 this.lastETag = null;
 this._ultimaDescarga = null; // {accountId,fileId,eTag} del contenido descargado, aún sin parsear
@@ -5527,7 +5530,7 @@ if (this.accountId && String(this.accountId) !== id) {
 this.accountId = id;
 try {
     localStorage.setItem("aidanai_account_id", id);
-    this.fileId = localStorage.getItem("aidanai_file_id:" + id);
+    this.fileId = localStorage.getItem("aidanai_file_id_pruebas:" + id);
     this.backupFolderId = localStorage.getItem("aidanai_backup_folder_id:" + id);
 } catch (e) {}
 if (this.msalInstance && typeof this.msalInstance.setActiveAccount === 'function') {
@@ -5537,8 +5540,8 @@ if (this.msalInstance && typeof this.msalInstance.setActiveAccount === 'function
 _guardarFileId(id) {
 this.fileId = id || null;
 try {
-    if (id && this.accountId) localStorage.setItem("aidanai_file_id:" + this.accountId, id);
-    else if (!id && this.accountId) localStorage.removeItem("aidanai_file_id:" + this.accountId);
+    if (id && this.accountId) localStorage.setItem("aidanai_file_id_pruebas:" + this.accountId, id);
+    else if (!id && this.accountId) localStorage.removeItem("aidanai_file_id_pruebas:" + this.accountId);
 } catch (e) {}
 }
 _guardarBackupFolderId(id) {
@@ -5624,10 +5627,10 @@ async getFileId() {
 if (!this.msalInstance) await this._ensureMsalReady();
 const token = await this.getToken(); // fija/valida la cuenta activa
 if (this.fileId) return this.fileId;
-const cached = this.accountId ? localStorage.getItem("aidanai_file_id:" + this.accountId) : null;
+const cached = this.accountId ? localStorage.getItem("aidanai_file_id_pruebas:" + this.accountId) : null;
 if(cached) { this.fileId = cached; return cached; }
 // Busca aidanai-ctas.xlsx en la raíz
-const res = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx", {
+const res = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas-pruebas.xlsx", {
 headers: { Authorization: `Bearer ${token}` }
 }, 30000);
 if (res.ok) {
@@ -5640,7 +5643,7 @@ return data.id;
 this._guardarFileId(null);
 this.lastETag = null;
 this._ultimaDescarga = null;
-throw new Error("❌ No encuentro 'aidanai-ctas.xlsx' en tu OneDrive. Asegúrate de que el archivo existe en la raíz.");
+throw new Error("❌ No encuentro la réplica 'aidanai-ctas-pruebas.xlsx' en tu OneDrive.");
 }
 }
 // --- 3. LECTURA BINARIA (DESCARGA EXACTA DEL ARCHIVO) ---
@@ -5693,6 +5696,38 @@ catch (workerError) { window.AppLog && AppLog.warn('xlsxWorker.read(nube)', work
 await xlsxReadyPromise;
 if (wbWorker) return wbWorker;
 return XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', cellDates: true });
+}
+// v28 PRUEBAS: copia el original (solo lectura) sobre la réplica.
+async refrescarReplica() {
+const token = await this.getToken();
+const meta = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx?$select=id,eTag,size", { headers: { Authorization: `Bearer ${token}` } }, 30000);
+if (!meta.ok) throw new Error("No se pudo leer el Excel original (" + meta.status + ")");
+const metaJson = await meta.json();
+if (!metaJson.size) throw new Error("El Excel original está vacío: no se pisa la réplica.");
+const res = await window.fetchWithTimeout(`https://graph.microsoft.com/v1.0/me/drive/items/${metaJson.id}/content`, { headers: { Authorization: `Bearer ${token}` } }, 60000);
+if (!res.ok) throw new Error("No se pudo descargar el Excel original (" + res.status + ")");
+const buf = await res.arrayBuffer();
+if (!buf || buf.byteLength < 100) throw new Error("Descarga del original inválida: no se pisa la réplica.");
+// Validar que es un Excel legible con hoja Movimientos antes de pisar.
+await (window.AppAssets ? window.AppAssets.xlsx() : Promise.resolve());
+const wbCheck = XLSX.read(new Uint8Array(buf.slice(0)), { type: 'array' });
+const hojas = (wbCheck.SheetNames || []).map(h => String(h).toLowerCase());
+if (!hojas.includes('movimientos')) throw new Error("El original no trae hoja Movimientos: no se pisa la réplica.");
+const put = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas-pruebas.xlsx:/content?$select=id,eTag", {
+method: 'PUT',
+headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+body: buf
+}, 60000);
+if (!put.ok) throw new Error("No se pudo escribir la réplica (" + put.status + ")");
+const data = await put.json().catch(() => ({}));
+if (data.id) this._guardarFileId(data.id);
+this.lastETag = data.eTag || null;
+this._ultimaDescarga = null;
+if (window.SyncSeguro) window.SyncSeguro.invalidarBase();
+// Pendientes viejos de pruebas fuera: la réplica acaba de refrescarse.
+try { localStorage.removeItem('aidanai_journal_v1_pruebas'); localStorage.removeItem('aidanai_buzon_pruebas'); localStorage.removeItem('aidanai_borrados_pruebas'); } catch (e) {}
+window._replicaActualizada = true;
+return true;
 }
 async loadFile() { return await this.descargarDatosBinario(); }
 // --- 4. GUARDADO RÁPIDO CON CONTROL DE VERSIÓN (1 SOLO ROUND-TRIP) ---
@@ -5825,7 +5860,10 @@ async function iniciarSistema() {
     // 1. PRIMER INTENTO: CONEXIÓN SILENCIOSA
     try {
         if(barra) barra.innerText = "☁️ Verificando Nube...";
-        await oneDrive.getToken(); 
+        await oneDrive.getToken();
+        if(barra) barra.innerText = "🧪 Copiando datos de cuentas a pruebas...";
+        try { await oneDrive.refrescarReplica(); }
+        catch (eReplica) { window._replicaActualizada = false; if (window.AppLog) AppLog.warn('refrescarReplica', eReplica); }
         if(barra) barra.innerText = "⬇️ Bajando datos...";
         const wb = await oneDrive.loadFile();
         
@@ -5908,6 +5946,7 @@ let filtros = { cuenta: '', concepto: '', beneficiario: '', texto: '', desde: ''
 if (window.AppState && !window.AppState.ordenActivo) window.AppState.ordenActivo = { campo: 'ts', asc: false };
 // === NUEVA MEDIDA 3: MEMORIA DE ELEFANTE (Restaurar al inicio) ===
 document.addEventListener('DOMContentLoaded', () => {
+try { const b = document.createElement('div'); b.textContent = '🧪 Modo pruebas: datos copiados de cuentas · los cambios no afectan al original'; b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:9998;background:rgba(20,20,20,.92);color:#FFD60A;font-size:11px;text-align:center;padding:6px 8px;border-radius:10px;pointer-events:none'; document.body.appendChild(b); } catch (e) {}
 const ultimaPestana = localStorage.getItem('aidanai_last_tab');
 if (ultimaPestana) {
 // Le damos un micro-respiro de 100ms a la app para cargar todo antes de moverte
