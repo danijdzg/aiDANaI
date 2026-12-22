@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="aiDANaI-Ctas">
     <meta name="mobile-web-app-capable" content="yes">
-    <link rel="manifest" href="manifest.json"> <link rel="icon" href="favicon.ico" sizes="any"> <link rel="icon" type="image/png" sizes="192x192" href="icon-192-v17.png"> <link rel="apple-touch-icon" href="apple-touch-icon-v17.png">
+    <link rel="manifest" href="manifest.json"> <link rel="icon" href="favicon.ico" sizes="any"> <link rel="icon" type="image/png" sizes="192x192" href="icon-192-v19.png"> <link rel="apple-touch-icon" href="apple-touch-icon-v19.png">
     
     <title>aiDANaI-Ctas</title>
     <meta name="robots" content="noindex, nofollow">
@@ -22,8 +22,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
-    // cambiar aquí Y el nombre de caché en sw.js (aidanai-vNN) a la vez.
-    window.APP_VERSION = 'v17 · 22-12-2026';
+    // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
+    window.APP_VERSION = 'v19 · 22-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -1650,7 +1650,7 @@ input:not(:placeholder-shown) + .btn-clear-input { opacity: 1; pointer-events: a
     </style>
     <div style="position: absolute; top: 5%; text-align: center; width: 100%; padding: 0 20px; box-sizing: border-box; z-index: 10;">
     <div style="margin-bottom: 20px; display: flex; justify-content: center;">
-        <div style="width: 120px; height: 120px; border-radius: 28px; box-shadow: 0 0 30px rgba(0,184,255,0.15), 0 20px 40px rgba(0,0,0,0.6); background: rgba(0,184,255,0.04); border: 1px solid rgba(0,184,255,0.2); display: flex; align-items: center; justify-content: center; animation: pulseLogo 3s infinite ease-in-out; box-sizing: border-box;"><img src="icon-192-v17.png" alt="aiDANaI" style="width: 104px; height: 104px; border-radius: 24px; object-fit: cover; user-select: none; -webkit-user-drag: none;"></div>
+        <div style="width: 120px; height: 120px; border-radius: 28px; box-shadow: 0 0 30px rgba(0,184,255,0.15), 0 20px 40px rgba(0,0,0,0.6); background: rgba(0,184,255,0.04); border: 1px solid rgba(0,184,255,0.2); display: flex; align-items: center; justify-content: center; animation: pulseLogo 3s infinite ease-in-out; box-sizing: border-box;"><img src="icon-192-v19.png" alt="aiDANaI" style="width: 104px; height: 104px; border-radius: 24px; object-fit: cover; user-select: none; -webkit-user-drag: none;"></div>
     </div>
     <p style="margin: 0 0 5px 0; color: #00ff88; font-size: 18px; font-weight: 500; letter-spacing: 0.5px;">Donde tus números te hablan.</p>
     <p style="margin: 0; color: #666; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 2px;">Privacidad Absoluta • Inteligencia Offline</p>
@@ -2527,7 +2527,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v17 · 22-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v19 · 22-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -3430,7 +3430,27 @@ window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
 window.SyncSeguro = (function() {
     const JOURNAL_KEY = 'aidanai_journal_v1';
     const BUZON_KEY = 'aidanai_buzon';
-    let _base = null; // {accountId,fileId,eTag,origen,hashes:{entidad:{id:hash}},configHash}
+    // 🛡️ GUARDA DE ESQUEMA (v19): schemaVersion de _meta que esta app
+    // sabe leer y escribir. Si el Excel leído trae una mayor, lo ha
+    // guardado una versión más nueva: no se guarda nada encima (se
+    // perderían los campos nuevos) hasta actualizar la app.
+    const SCHEMA_VERSION_SOPORTADA = 2;
+    let _schemaExcelLeido = null; // schemaVersion del último Excel leído
+    function registrarSchemaLeido(valor) {
+        const n = Number(valor);
+        _schemaExcelLeido = (valor !== '' && valor != null && isFinite(n)) ? n : null;
+        return _schemaExcelLeido;
+    }
+    function schemaBloqueaGuardado() {
+        // El mayor de base y última lectura: una base antigua no debe
+        // tapar un Excel más nuevo recién leído (ni al revés).
+        const candidatos = [_base && _base.schemaVersion, _schemaExcelLeido]
+            .filter(v => v != null && isFinite(Number(v))).map(Number);
+        const leido = candidatos.length ? Math.max.apply(null, candidatos) : null;
+        return (leido != null && leido > SCHEMA_VERSION_SOPORTADA)
+            ? { leido, soportada: SCHEMA_VERSION_SOPORTADA } : null;
+    }
+    let _base = null; // {accountId,fileId,eTag,origen,schemaVersion,hashes:{entidad:{id:hash}},configHash}
 
     const _txt = (v) => String(v == null ? '' : v).toUpperCase().trim().replace(/\s+/g, ' ');
     const _cents = (v) => Math.round((window.FinanceModel ? window.FinanceModel.parseMoney(v) : Number(v) || 0) * 100);
@@ -3542,6 +3562,7 @@ window.SyncSeguro = (function() {
             fileId: (meta && meta.fileId) || null,
             eTag: (meta && meta.eTag) || null,
             origen: (meta && meta.origen) || 'local',
+            schemaVersion: (meta && meta.schemaVersion != null) ? Number(meta.schemaVersion) : _schemaExcelLeido,
             hashes: hashesEstado(est),
             configHash: hashConfig(est.config),
             fijadaEn: Date.now()
@@ -3575,6 +3596,40 @@ window.SyncSeguro = (function() {
         cambios.hay = cambios.config || ENTIDADES.some(e =>
             cambios[e].creados.length || cambios[e].editados.length || cambios[e].borrados.length);
         return cambios;
+    }
+    // 🛡️ ANTI-VACIADO AL GUARDAR (v19): compara el estado que se va a
+    // subir contra la BASE conocida (última descarga). Si una entidad
+    // con registros en la base quedaría a 0 y los borrados explícitos
+    // (journal + tumbas de borrado de la interfaz) no cubren todos los
+    // ids de la base, es un vaciado accidental (memoria vacía, hoja
+    // ausente, carga fallida): se bloquea el guardado y no se sube
+    // nada, aunque el eTag sea válido. Borrarlo todo a mano, registro
+    // a registro, sí pasa: cada borrado deja su tumba/journal.
+    // El histórico no tiene borrado manual: vaciarlo siempre se bloquea.
+    function verificarGuardadoSeguro(estado) {
+        const bloqueos = [];
+        if (!_base || !_base.hashes) return { ok: true, bloqueos };
+        const est = estado || estadoActual();
+        const opsJournal = leerJournal().ops;
+        const tumbasPorEntidad = {
+            movimientos: (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {},
+            fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {},
+            cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {},
+            historico: {}
+        };
+        ENTIDADES.forEach(entidad => {
+            const idsBase = Object.keys(_base.hashes[entidad] || {});
+            if (!idsBase.length) return;
+            if ((est[entidad] || []).length > 0) return;
+            const borradosExplicitos = new Set(Object.keys(tumbasPorEntidad[entidad] || {}).map(String));
+            opsJournal.forEach(op => {
+                if (op.entidad === entidad && op.tipo === 'delete') borradosExplicitos.add(String(op.id));
+            });
+            if (!idsBase.every(id => borradosExplicitos.has(String(id)))) {
+                bloqueos.push({ entidad, enBase: idsBase.length, ahora: 0 });
+            }
+        });
+        return { ok: bloqueos.length === 0, bloqueos };
     }
     // Fusión a tres bandas de una entidad. Devuelve {lista, conflictos}.
     // En conflicto se deja provisionalmente la versión local (o la
@@ -3857,7 +3912,8 @@ window.SyncSeguro = (function() {
     return {
         hashTexto, hashRegistro, hashesLista, hashConfig, configCanonica,
         estadoActual, fijarBase, invalidarBase, base, puedeGuardarNube,
-        cambiosDesdeBase, fusionarTresBandas, fusionarConfig,
+        cambiosDesdeBase, verificarGuardadoSeguro, fusionarTresBandas, fusionarConfig,
+        SCHEMA_VERSION_SOPORTADA, registrarSchemaLeido, schemaBloqueaGuardado,
         leerJournal, escribirJournal, hayPendientes,
         actualizarJournalDesdeEstado, aplicarJournal, journalTieneBorradoTotal, idDeterminista, revivir: _revivir,
         claveDe, ENTIDADES
@@ -5095,7 +5151,11 @@ async function iniciarSistema() {
         if (typeof window.detenerAnimacionCargaNumeros === 'function') {
             window.detenerAnimacionCargaNumeros();
         }
-        notify("❌ No se pudo conectar a OneDrive. Usa el botón 📂 para cargar un archivo Excel local.", "error");    
+        // Con esquema mayor ya se avisó claramente en procesarLibroLeido:
+        // no taparlo con un genérico de conexión que no es el problema.
+        if (!(error && error.code === 'ESQUEMA_MAYOR')) {
+            notify("❌ No se pudo conectar a OneDrive. Usa el botón 📂 para cargar un archivo Excel local.", "error");
+        }    
     // Resaltar el botón de carga local
     const btnLoadLocal = document.getElementById('btn-load-local');
     if (btnLoadLocal) {
@@ -5396,6 +5456,28 @@ let wsMovsName = nombreHoja(/MOVIMIENTO/i);
 const conocidas = new Set([wsConfigName, wsRecName, wsCarteraName, wsHistCarteraName, wsMetaName, wsMovsName].filter(Boolean));
 informe.hojasDesconocidas = wb.SheetNames.filter(n => !conocidas.has(n));
 const filasDe = (nombre) => nombre ? XLSX.utils.sheet_to_json(wb.Sheets[nombre], { defval: "" }) : [];
+// 🛡️ GUARDA DE ESQUEMA (v19): si _meta trae un schemaVersion mayor
+// que el que entiende esta app, el libro lo guardó una versión más
+// nueva. Se detiene la carga sin tocar el estado actual y queda
+// registrado para que guardarUniversal se niegue a guardar encima.
+if (wsMetaName && window.SyncSeguro) {
+    let schemaLeido = null;
+    filasDe(wsMetaName).forEach(fila => {
+        const clave = String(fila.CLAVE || fila.Clave || fila.clave || '').trim().toLowerCase();
+        if (clave === 'schemaversion') schemaLeido = (fila.VALOR != null ? fila.VALOR : fila.Valor);
+    });
+    window.SyncSeguro.registrarSchemaLeido(schemaLeido);
+    const bloqueoSchema = window.SyncSeguro.schemaBloqueaGuardado();
+    if (bloqueoSchema) {
+        const msgSchema = 'Este Excel usa el esquema v' + bloqueoSchema.leido +
+            ' y esta app (v19) solo entiende hasta el v' + bloqueoSchema.soportada +
+            '. Actualiza la app antes de seguir: no se ha cambiado ningún dato ni se guardará nada encima.';
+        if (!_silencioso && typeof notify === 'function') notify('🛡️ ' + msgSchema, 'error');
+        const errSchema = new Error(msgSchema);
+        errSchema.code = 'ESQUEMA_MAYOR';
+        throw errSchema;
+    }
+}
 const cabecerasDe = (nombre) => {
     if (!nombre) return [];
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[nombre], { header: 1, defval: "" });
@@ -7279,10 +7361,22 @@ window._construirPayloadExcel = function(datosMovs) {
 
     // Hoja _meta: versión de esquema y conteos. La app anterior la
     // ignora (busca hojas por nombre conocido), así que es compatible.
+    // Copia que guarda (carpeta de la URL: cuentas/pruebas/…) y su
+    // versión, para saber quién escribió el Excel por última vez.
+    // Filas extra de _meta: las versiones anteriores las ignoran.
+    const copiaGuardado = (function() {
+        try {
+            const partes = location.pathname.split('/').filter(Boolean);
+            if (partes.length && /\.html?$/i.test(partes[partes.length - 1])) partes.pop();
+            return partes.length ? partes[partes.length - 1] : 'raiz';
+        } catch (e) { return 'desconocida'; }
+    })();
     sheets.push({ name: "_meta", aoa: [
         ["CLAVE", "VALOR"],
-        ["schemaVersion", 2],
+        ["schemaVersion", (window.SyncSeguro && window.SyncSeguro.SCHEMA_VERSION_SOPORTADA) || 2],
         ["guardadoEn", new Date().toISOString()],
+        ["ultimoGuardadoPor", copiaGuardado],
+        ["appVersion", window.APP_VERSION || ''],
         ["movimientos", datosMovs.length],
         ["fijos", listaRec.length],
         ["cartera", listaCartera.length],
@@ -7445,6 +7539,34 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         }, (k, v) => v instanceof Date ? v.toISOString() : v));
         let estadoGuardado = clonarEstado(datosFinales);
 
+        // 🛡️ PUERTAS DE GUARDADO (v19), antes de construir o subir
+        // nada: esquema más nuevo que la app, o vaciado total de una
+        // entidad con datos en la base sin borrados explícitos. En
+        // ambos casos no se sube nada y los datos quedan como están.
+        const verificarPuertasGuardado = (estado) => {
+            if (!window.SyncSeguro) return;
+            const bloqueoSchema = window.SyncSeguro.schemaBloqueaGuardado();
+            if (bloqueoSchema) {
+                const errSchema = new Error('Este Excel usa el esquema v' + bloqueoSchema.leido +
+                    ' y esta app (v19) solo entiende hasta el v' + bloqueoSchema.soportada +
+                    '. Actualiza la app: no se ha guardado nada.');
+                errSchema.code = 'ESQUEMA_MAYOR';
+                throw errSchema;
+            }
+            const puerta = window.SyncSeguro.verificarGuardadoSeguro(estado);
+            if (!puerta.ok) {
+                const nombres = { movimientos: 'Movimientos', fijos: 'fijos', cartera: 'Cartera', historico: 'Historico_Cartera' };
+                const detalle = puerta.bloqueos.map(b =>
+                    (nombres[b.entidad] || b.entidad) + ' pasaría de ' + b.enBase + ' a 0 registros').join('; ');
+                const errVaciado = new Error('Protección anti-vaciado: ' + detalle +
+                    ' sin borrados explícitos. No se ha subido nada; tus datos siguen como estaban. ' +
+                    'Recarga los datos de OneDrive antes de guardar.');
+                errVaciado.code = 'ANTI_VACIADO_GUARDADO';
+                throw errVaciado;
+            }
+        };
+        verificarPuertasGuardado(estadoGuardado);
+
         // En modo local se guarda local aunque haya sesión MSAL.
         const usarNube = !!window.modoNube;
         let payload = window._construirPayloadExcel(datosFinales);
@@ -7474,7 +7596,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                     await oneDrive.saveFile(wboutCache, "aidanai-ctas.xlsx");
                     exito = true;
                 } catch (e) {
-                    if (e && e.code === 'SIN_BASE_NUBE') throw e; // no reintentar: falta descargar
+                    if (e && (e.code === 'SIN_BASE_NUBE' || e.code === 'ESQUEMA_MAYOR' || e.code === 'ANTI_VACIADO_GUARDADO')) throw e; // no reintentar
                     if (e && e.code === 'CONFLICT_412') {
                         if (typeof notify === 'function') notify("🔄 Fusionando datos de la nube...", "loading");
                         // Referencias ANTES de cargar la versión remota:
@@ -7557,6 +7679,9 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                         }
                         datosFinales = window.datos;
                         estadoGuardado = clonarEstado(datosFinales);
+                        // La base ahora es la remota recién leída: el
+                        // estado fusionado también pasa las puertas.
+                        verificarPuertasGuardado(estadoGuardado);
                         if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
                         payload = window._construirPayloadExcel(datosFinales);
                         wboutCache = null;
@@ -7616,8 +7741,8 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         exitoGlobal = false;
         // Fallo: las operaciones quedan en el journal durable.
         if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
-        if (errorCritico && errorCritico.code === 'SIN_BASE_NUBE') {
-            if (typeof notify === 'function') notify('⚠️ ' + errorCritico.message, 'warning');
+        if (errorCritico && (errorCritico.code === 'SIN_BASE_NUBE' || errorCritico.code === 'ESQUEMA_MAYOR' || errorCritico.code === 'ANTI_VACIADO_GUARDADO')) {
+            if (typeof notify === 'function') notify('🛡️ ' + errorCritico.message, 'error');
         } else if (typeof notify === 'function') {
             notify('📶 No se pudo guardar. Los cambios quedan pendientes en este dispositivo.', 'warning');
         }
