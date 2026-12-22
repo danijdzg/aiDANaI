@@ -1,5 +1,5 @@
-// sw.js — aiDANaI-Ctas v23 · 22-12-2026 (misma versión que window.APP_VERSION en index.html)
-// 🛡️ CACHÉ ACOTADA (v23): cuentas y pruebas comparten origen y los
+// sw.js — aiDANaI-Ctas v25 · 22-12-2026 (misma versión que window.APP_VERSION en index.html)
+// 🛡️ CACHÉ ACOTADA (v25): cuentas y pruebas comparten origen y los
 // mismos archivos, así que el nombre de caché se deriva de la
 // carpeta del scope (cuentas/pruebas) en tiempo de ejecución: cada
 // copia tiene la suya y no se pisan. Prefijo propio
@@ -14,7 +14,7 @@ const CARPETA_SCOPE = (function() {
     } catch (e) { return 'raiz'; }
 })();
 const CACHE_PREFIX = 'aidanai-cuentas-' + CARPETA_SCOPE + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v23';
+const CACHE_NAME = CACHE_PREFIX + 'v25';
 const CACHE_URLS = [
     './', 
     './index.html', 
