@@ -1,5 +1,5 @@
-// sw.js — aiDANaI-Ctas v24 · 22-12-2026 (misma versión que window.APP_VERSION en index.html)
-// 🛡️ CACHÉ ACOTADA (v24): cuentas y pruebas comparten origen y los
+// sw.js — aiDANaI-Ctas v23 · 22-12-2026 (misma versión que window.APP_VERSION en index.html)
+// 🛡️ CACHÉ ACOTADA (v23): cuentas y pruebas comparten origen y los
 // mismos archivos, así que el nombre de caché se deriva de la
 // carpeta del scope (cuentas/pruebas) en tiempo de ejecución: cada
 // copia tiene la suya y no se pisan. Prefijo propio
@@ -14,13 +14,13 @@ const CARPETA_SCOPE = (function() {
     } catch (e) { return 'raiz'; }
 })();
 const CACHE_PREFIX = 'aidanai-cuentas-' + CARPETA_SCOPE + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v24';
+const CACHE_NAME = CACHE_PREFIX + 'v23';
 const CACHE_URLS = [
     './', 
     './index.html', 
-    './manifest.json', './icon-192-v24.png', './icon-512-v24.png', './icon-512-maskable-v24.png', './apple-touch-icon-v24.png', './favicon.ico', 
+    './manifest.json', './icon-192-v23.png', './icon-512-v23.png', './icon-512-maskable-v23.png', './apple-touch-icon-v23.png', './favicon.ico', 
     'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
-    'https://cdn.jsdelivr.net/npm/@azure/msal-browser@5.32.0/lib/msal-browser.min.js', // v24: MSAL 5.32.0
+    'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js',
     'https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js',
     'https://fonts.googleapis.com/icon?family=Material+Icons',
     'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap'
