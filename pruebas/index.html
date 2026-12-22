@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v25 · 22-12-2026';
+    window.APP_VERSION = 'v26 · 22-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -2578,7 +2578,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v25 · 22-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v26 · 22-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -4780,6 +4780,9 @@ window.CopiaLocal = (() => {
             // reconectar comparen contra lo correcto y no pisen la nube.
             base: (SS && SS.base()) ? _clonar(SS.base()) : null,
             journal: SS ? SS.leerJournal() : null,
+            // v26: columnas/hojas extra del Excel, para no perderlas
+            // al abrir sin conexión o restaurar (ver procesarLibroLeido).
+            extrasExcel: window._extrasExcel ? _clonar(window._extrasExcel) : null,
             tumbas: {
                 movimientos: (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {},
                 fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {},
@@ -4906,6 +4909,9 @@ window.CopiaLocal = (() => {
             const res = SS.aplicarJournal(estado, foto.base || null);
             window._journalConflictos = res.conflictos || 0;
         }
+        // v26: extras de la foto (null en fotos antiguas: no se
+        // mezclan extras de otro estado con el restaurado).
+        window._extrasExcel = foto.extrasExcel ? _clonar(foto.extrasExcel) : null;
         _aplicarEstado(estado);
         if (SS) SS.actualizarJournalDesdeEstado();
         window._abiertoSinConexion = true;
@@ -5007,6 +5013,7 @@ window.CopiaLocal = (() => {
             // de los datos que se acaban de sustituir.
             SS.escribirJournal({ version: 1, ops: [], base: null });
         }
+        window._extrasExcel = foto.extrasExcel ? _clonar(foto.extrasExcel) : null; // v26
         _aplicarEstado(estado);
         if (SS) SS.actualizarJournalDesdeEstado();
         window._journalConflictos = 0;
@@ -6199,19 +6206,99 @@ const cabMovs = cabecerasDe(wsMovsName).map(c => c.toUpperCase());
 if (!cabMovs.some(c => c.includes('CUENTA')) || !cabMovs.some(c => c.includes('IMPORTE')) || !cabMovs.some(c => c.includes('FECHA'))) {
     throw new Error('La hoja de Movimientos no tiene las columnas Cuenta/Importe/Fecha. No se ha cambiado ningún dato.');
 }
-const columnasConocidas = ['ID','FECHA','CUENTA','CONCEPTO','IMPORTE','DESCRIPCION','DESCRIPCIÓN','DETALLE','BENEFICIARIO','TIPO'];
-informe.columnasDesconocidas = cabecerasDe(wsMovsName).filter(c => !columnasConocidas.includes(c.toUpperCase()));
-const conocidasPorHoja = [
-    [wsConfigName, ['CUENTA','CUENTAS','TIPO','CATEGORIA','ES_INVERSION','INVERSION','CONCEPTO','BENEFICIARIO','SEC_PIN_HASH']],
-    [wsRecName, ['ID','PROXIMA_FECHA','FRECUENCIA','DIAS_SEMANA','TIPO_REGLA','CUENTA','CUENTA_DESTINO','IMPORTE','CONCEPTO','BENEFICIARIO','DESCRIPCION']],
-    [wsCarteraName, ['ID','TICKER','NOMBRE','TIPO','CUENTA','CANTIDAD','PRECIO_COMPRA','PRECIO_ACTUAL','PRECIO_FUENTE','PRECIO_ACTUALIZADO','FECHA_COMPRA','NOTAS']],
-    [wsHistCarteraName, ['FECHA','VALOR','COSTE','VALOR_D','COSTE_D','VALOR_N','COSTE_N','VALOR_SIN','COSTE_SIN']]
+// v26 · EXTRAS DEL EXCEL: columnas que la app no usa, hojas ajenas y
+// filas extra de _meta se capturan al leer (window._extrasExcel) y se
+// reincorporan al guardar (_construirPayloadExcel), en vez de perderse
+// como pasaba hasta la v25. Se conservan los VALORES; no se conservan
+// fórmulas ni formatos (colores, anchos…) de esas columnas/hojas,
+// porque al guardar el libro se reconstruye desde los valores.
+// Emparejado: por ID (Movimientos/fijos/Cartera), por fecha
+// (Historico_Cartera) y por posición de fila (Configuracion). Una
+// fila nueva sale con el extra en blanco y el extra de una fila
+// borrada desaparece con ella.
+const _codExtra = (v) => v instanceof Date ? { __aidanaiFecha: v.toISOString() } : (v == null ? '' : v);
+const extrasCapturados = { version: 1, columnas: {}, hojasAjenas: [], metaExtra: { cabeceras: [], filas: [], valoresConocidas: {} } };
+const _hojasExtras = [
+    ['Movimientos', wsMovsName, ['ID','FECHA','CUENTA','CONCEPTO','IMPORTE','DESCRIPCION','DESCRIPCIÓN','DETALLE','BENEFICIARIO','TIPO']],
+    ['Configuracion', wsConfigName, ['CUENTA','CUENTAS','TIPO','CATEGORIA','CATEGORÍA','ES_INVERSION','INVERSION','INVERSIÓN','CONCEPTO','BENEFICIARIO','SEC_PIN_HASH']],
+    // v26: DIA_ANCLA la escribe la propia app desde la v22; faltaba en
+    // esta lista y disparaba el aviso de «columnas no reconocidas»
+    // aunque sí se conservaba.
+    ['fijos', wsRecName, ['ID','PROXIMA_FECHA','FRECUENCIA','DIAS_SEMANA','TIPO_REGLA','CUENTA','CUENTA_DESTINO','IMPORTE','CONCEPTO','BENEFICIARIO','DESCRIPCION','DIA_ANCLA']],
+    ['Cartera', wsCarteraName, ['ID','TICKER','NOMBRE','TIPO','CUENTA','CANTIDAD','PRECIO_COMPRA','PRECIOCOMPRA','PRECIO_ACTUAL','PRECIOACTUAL','PRECIO_FUENTE','FUENTE_PRECIO','PRECIO_ACTUALIZADO','FECHA_PRECIO','FECHA_COMPRA','FECHA','NOTAS']],
+    ['Historico_Cartera', wsHistCarteraName, ['FECHA','VALOR','COSTE','VALOR_D','COSTE_D','VALOR_N','COSTE_N','VALOR_SIN','COSTE_SIN']]
 ];
-conocidasPorHoja.forEach(([nombre, conocidas]) => {
-    if (!nombre) return;
-    cabecerasDe(nombre).forEach(c => {
-        if (!conocidas.includes(c.toUpperCase())) informe.columnasDesconocidas.push(nombre + ':' + c);
+_hojasExtras.forEach(([canonica, nombre, conocidas]) => {
+    const cabecerasExtra = nombre
+        ? cabecerasDe(nombre).filter(c => !conocidas.includes(c.toUpperCase())) : [];
+    extrasCapturados.columnas[canonica] = { cabeceras: cabecerasExtra, porClave: {}, porFila: [] };
+    cabecerasExtra.forEach(c => informe.columnasDesconocidas.push(
+        canonica === 'Movimientos' ? c : nombre + ':' + c));
+});
+// Valores extra de una fila ya leída como objeto, en el orden de
+// bloque.cabeceras. La clave real puede llevar espacios o sufijo
+// _1/_2 si la cabecera extra está repetida en la hoja.
+const _clavesExtraCache = {};
+const _valoresExtra = (nombreHoja, fila, bloque) => {
+    if (!bloque || !bloque.cabeceras.length) return [];
+    let claves = _clavesExtraCache[nombreHoja];
+    if (!claves) {
+        const keys = Object.keys(fila || {});
+        const vistos = {};
+        claves = bloque.cabeceras.map(cab => {
+            const n = vistos[cab] = (vistos[cab] || 0) + 1;
+            if (n > 1 && keys.includes(cab + '_' + (n - 1))) return cab + '_' + (n - 1);
+            return keys.find(k => k === cab) || keys.find(k => String(k).trim() === cab) || cab;
+        });
+        _clavesExtraCache[nombreHoja] = claves;
+    }
+    return claves.map(k => _codExtra(fila ? fila[k] : ''));
+};
+// Hojas ajenas completas, tal cual (valores).
+informe.hojasDesconocidas.forEach(nombre => {
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[nombre], { header: 1, defval: "" })
+        .map(fila => (fila || []).map(_codExtra));
+    while (aoa.length && aoa[aoa.length - 1].every(v => v === '')) aoa.pop();
+    extrasCapturados.hojasAjenas.push({ name: nombre, aoa });
+});
+// Filas extra de _meta: claves que la app no escribe (o repetidas).
+informe.metaExtra = [];
+informe.metaColumnasExtra = [];
+if (wsMetaName) {
+    const cabMetaExtra = cabecerasDe(wsMetaName)
+        .filter(c => !['CLAVE', 'VALOR'].includes(c.toUpperCase()));
+    extrasCapturados.metaExtra.cabeceras = cabMetaExtra;
+    informe.metaColumnasExtra = cabMetaExtra;
+    const bloqueMeta = { cabeceras: cabMetaExtra };
+    const clavesMetaConocidas = ['schemaversion', 'guardadoen', 'ultimoguardadopor',
+        'appversion', 'movimientos', 'fijos', 'cartera', 'historico'];
+    const clavesMetaVistas = new Set();
+    filasDe(wsMetaName).forEach(fila => {
+        const claveRaw = fila.CLAVE != null ? fila.CLAVE : (fila.Clave != null ? fila.Clave : fila.clave);
+        const valorRaw = fila.VALOR != null ? fila.VALOR : (fila.Valor != null ? fila.Valor : fila.valor);
+        const claveNorm = String(claveRaw == null ? '' : claveRaw).trim().toLowerCase();
+        const valores = _valoresExtra(wsMetaName + '#meta', fila, bloqueMeta);
+        if (clavesMetaConocidas.includes(claveNorm) && !clavesMetaVistas.has(claveNorm)) {
+            clavesMetaVistas.add(claveNorm);
+            // La fila la reescribe la app, pero sus valores en columnas
+            // extra de _meta también se conservan.
+            if (valores.some(v => v !== '')) extrasCapturados.metaExtra.valoresConocidas[claveNorm] = valores;
+            return;
+        }
+        if ((claveRaw == null || claveRaw === '') && (valorRaw == null || valorRaw === '') &&
+            valores.every(v => v === '')) return;
+        extrasCapturados.metaExtra.filas.push([_codExtra(claveRaw), _codExtra(valorRaw)].concat(valores));
+        informe.metaExtra.push(String(claveRaw == null || claveRaw === '' ? '(sin clave)' : claveRaw));
     });
+}
+// Hoja conocida AUSENTE: su estado se conserva (anti-vaciado), así
+// que también se conservan sus extras anteriores en vez de borrarlos.
+_hojasExtras.forEach(([canonica, nombre]) => {
+    const previos = window._extrasExcel && window._extrasExcel.columnas &&
+        window._extrasExcel.columnas[canonica];
+    if (!nombre && previos && Array.isArray(previos.cabeceras) && previos.cabeceras.length) {
+        extrasCapturados.columnas[canonica] = JSON.parse(JSON.stringify(previos));
+    }
 });
 
 // --- Parseo a estructuras temporales (el estado global no se toca) ---
@@ -6231,7 +6318,9 @@ if (wsConfigName) {
         const keyBenef = keys.find(k => k.toUpperCase().includes("BENEFICIARIO"));
         const keyPin = keys.find(k => k.toUpperCase().includes("SEC_PIN_HASH"));
         if (keyPin && datosConfig[0][keyPin]) pinHashLeido = String(datosConfig[0][keyPin]).trim();
-        datosConfig.forEach(fila => {
+        datosConfig.forEach((fila, indiceFila) => {
+            extrasCapturados.columnas.Configuracion.porFila[indiceFila] =
+                _valoresExtra(wsConfigName, fila, extrasCapturados.columnas.Configuracion);
             const ctaRaw = keyCuenta ? fila[keyCuenta] : null;
             if (ctaRaw) {
                 const nombreCuenta = limpiar(ctaRaw);
@@ -6275,6 +6364,8 @@ if (wsRecName) {
         }
         if (idsFijos.has(fijo.id)) { informe.duplicados++; return; }
         idsFijos.add(fijo.id);
+        extrasCapturados.columnas.fijos.porClave[String(fijo.id)] =
+            _valoresExtra(wsRecName, r, extrasCapturados.columnas.fijos); // v26
         estado.fijos.push(fijo);
     });
 }
@@ -6308,6 +6399,8 @@ datosRaw.forEach(fila => {
     id = String(id);
     if (idsVistos.has(id)) { informe.duplicados++; return; }
     idsVistos.add(id);
+    extrasCapturados.columnas.Movimientos.porClave[id] =
+        _valoresExtra(wsMovsName, fila, extrasCapturados.columnas.Movimientos); // v26
     const cuentaNuclear = nuclear(rawCuenta);
     let infoCuenta = estado.config.cuentas[cuentaLimpia];
     if (!infoCuenta) {
@@ -6371,6 +6464,8 @@ if (wsCarteraName) {
         }
         if (idsCartera.has(pos.id)) { informe.duplicados++; return; }
         idsCartera.add(pos.id);
+        extrasCapturados.columnas.Cartera.porClave[String(pos.id)] =
+            _valoresExtra(wsCarteraName, r, extrasCapturados.columnas.Cartera); // v26
         estado.cartera.push(pos);
     });
 }
@@ -6384,6 +6479,8 @@ if (wsHistCarteraName) {
         const diaHist = FM.fechaISO(fechaHist);
         if (diasHistorico.has(diaHist)) { informe.duplicados++; return; }
         diasHistorico.add(diaHist);
+        extrasCapturados.columnas.Historico_Cartera.porClave[diaHist] =
+            _valoresExtra(wsHistCarteraName, r, extrasCapturados.columnas.Historico_Cartera); // v26
         const punto = FM.cartera.historicoDesdeFila(r);
         if (!isNaN(punto.ts)) estado.historico.push(punto);
     });
@@ -6475,15 +6572,23 @@ if (problemas.length) {
 if (avisosHojasAusentes.length && !_silencioso && typeof notify === 'function') {
     notify('🛡️ ' + avisosHojasAusentes.join(' · ') + '. Al guardar se volverá a escribir la hoja.', 'warning');
 }
-if (informe.hojasDesconocidas.length || informe.columnasDesconocidas.length) {
+// v26: aviso informativo, sin alarma: los extras se conservan.
+const _hayExtras = informe.hojasDesconocidas.length || informe.columnasDesconocidas.length ||
+    (informe.metaExtra && informe.metaExtra.length) ||
+    (informe.metaColumnasExtra && informe.metaColumnasExtra.length);
+if (_hayExtras) {
     window._importacionDesconocidos = {
-        hojas: informe.hojasDesconocidas, columnas: informe.columnasDesconocidas
+        hojas: informe.hojasDesconocidas, columnas: informe.columnasDesconocidas,
+        metaExtra: informe.metaExtra || []
     };
     if (!_silencioso && typeof notify === 'function') {
         const partes = [];
-        if (informe.hojasDesconocidas.length) partes.push('hojas no reconocidas: ' + informe.hojasDesconocidas.join(', '));
-        if (informe.columnasDesconocidas.length) partes.push('columnas no reconocidas: ' + informe.columnasDesconocidas.join(', '));
-        notify('⚠️ ' + partes.join(' · ') + '. Se perderán al guardar desde la app.', 'warning');
+        if (informe.columnasDesconocidas.length) partes.push('columnas extra: ' + informe.columnasDesconocidas.join(', '));
+        if (informe.hojasDesconocidas.length) partes.push('hojas extra: ' + informe.hojasDesconocidas.join(', '));
+        if (informe.metaExtra && informe.metaExtra.length) partes.push('filas extra en _meta: ' + informe.metaExtra.join(', '));
+        if (informe.metaColumnasExtra && informe.metaColumnasExtra.length) partes.push('columnas extra en _meta: ' + informe.metaColumnasExtra.join(', '));
+        notify('ℹ️ Tu Excel trae cosas que la app no usa (' + partes.join(' · ') +
+            '). No te preocupes: se conservarán al guardar desde la app.', 'info');
     }
 }
 
@@ -6499,6 +6604,7 @@ if (window.SyncSeguro && !(opts && opts.sinJournal)) {
         notify('⚠️ Hay cambios pendientes de otra cuenta/archivo que no se han mezclado con estos datos.', 'warning');
     }
 }
+window._extrasExcel = extrasCapturados; // v26: extras de este libro
 window.mapaCuentas = estado.config.cuentas;
 window.listaCuentasConfig = Object.keys(estado.config.cuentas).sort();
 window.listaConceptosConfig = estado.config.conceptos;
@@ -7997,6 +8103,35 @@ window._construirPayloadExcel = function(datosMovs) {
     const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
     const FM = window.FinanceModel;
     const sheets = [];
+    // v26: reincorporar los extras capturados al leer (ver
+    // procesarLibroLeido). Valores sí; fórmulas/formatos de esas
+    // columnas y hojas, no. Fila nueva: extra en blanco. Fila
+    // borrada: su extra no se escribe (desaparece con ella).
+    const _extras = window._extrasExcel || null;
+    const _decExtra = (v) => (v && typeof v === 'object' && v.__aidanaiFecha)
+        ? new Date(v.__aidanaiFecha) : (v == null ? '' : v);
+    const _anadirExtras = (aoa, canonica, claves) => {
+        const bloque = _extras && _extras.columnas && _extras.columnas[canonica];
+        if (!bloque || !Array.isArray(bloque.cabeceras) || !bloque.cabeceras.length) return;
+        const anchoConocido = aoa[0].length;
+        if (!claves && Array.isArray(bloque.porFila)) {
+            // Configuracion, por posición: si el extra llegaba más
+            // abajo que las filas conocidas, se alarga la hoja con
+            // filas conocidas en blanco para no perder esos valores.
+            let ultimo = -1;
+            bloque.porFila.forEach((vals, i) => {
+                if (Array.isArray(vals) && vals.some(v => v !== '' && v != null)) ultimo = i;
+            });
+            while (aoa.length - 1 <= ultimo) aoa.push(new Array(anchoConocido).fill(''));
+        }
+        aoa[0].push.apply(aoa[0], bloque.cabeceras);
+        for (let i = 1; i < aoa.length; i++) {
+            const vals = claves
+                ? ((bloque.porClave && bloque.porClave[claves[i - 1]]) || [])
+                : ((bloque.porFila && bloque.porFila[i - 1]) || []);
+            for (let c = 0; c < bloque.cabeceras.length; c++) aoa[i].push(_decExtra(vals[c]));
+        }
+    };
 
     // Hoja 1: Movimientos
     const aoaMovs = [["Id", "Fecha", "Cuenta", "Concepto", "Importe", "Descripcion", "Beneficiario", "Tipo"]];
@@ -8014,6 +8149,7 @@ window._construirPayloadExcel = function(datosMovs) {
             d.tipo || (imp >= 0 ? 'ingreso' : 'gasto')
         ]);
     }
+    _anadirExtras(aoaMovs, 'Movimientos', datosMovs.map(d => String(d.id))); // v26
     sheets.push({ name: "Movimientos", aoa: aoaMovs, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
     // Hoja 2: Configuracion (excluye cuentas sintéticas de cálculo para no resucitar cuentas borradas)
@@ -8034,6 +8170,7 @@ window._construirPayloadExcel = function(datosMovs) {
             i === 0 ? pinHash0 : ""
         ]);
     }
+    _anadirExtras(aoaConfig, 'Configuracion', null); // v26: por posición de fila
     sheets.push({ name: "Configuracion", aoa: aoaConfig });
 
     // Hoja 3: fijos
@@ -8056,20 +8193,24 @@ window._construirPayloadExcel = function(datosMovs) {
             Number(r.diaAncla) || '' // v22
         ]);
     }
+    _anadirExtras(aoaRec, 'fijos', listaRec.map(r => String(r.id))); // v26
     sheets.push({ name: "fijos", aoa: aoaRec, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
     // Hoja 4: Cartera
     const listaCartera = window.datosCartera || [];
     { // Siempre presente, aunque esté vacía: el borrado total se propaga
         const aoaCartera = [["ID","TICKER","NOMBRE","TIPO","CUENTA","CANTIDAD","PRECIO_COMPRA","PRECIO_ACTUAL","PRECIO_FUENTE","PRECIO_ACTUALIZADO","FECHA_COMPRA","NOTAS"]];
+        const idsCarteraPayload = [];
         for (let i = 0; i < listaCartera.length; i++) {
             const p = window.sanitizarPosicionCartera(listaCartera[i]);
+            idsCarteraPayload.push(String(p.id)); // v26
             aoaCartera.push([
                 p.id, p.ticker, p.nombre, p.tipo, p.cuenta, p.cantidad,
                 p.precioCompra, p.precioActual, p.precioFuente || "",
                 p.precioActualizadoEn || "", p.fechaCompra || "", p.notas || p.notes || ""
             ]);
         }
+        _anadirExtras(aoaCartera, 'Cartera', idsCarteraPayload); // v26
         sheets.push({ name: "Cartera", aoa: aoaCartera });
     }
 
@@ -8086,6 +8227,8 @@ window._construirPayloadExcel = function(datosMovs) {
                 ...['valorD','costeD','valorN','costeN','valorSin','costeSin'].map(k=>typeof h[k]==='number'?h[k]:"")
             ]);
         }
+        _anadirExtras(aoaHist, 'Historico_Cartera', listaHist.map(h =>
+            FM.fechaISO(h.fecha instanceof Date ? h.fecha : new Date(h.ts)))); // v26: por fecha
         sheets.push({ name: "Historico_Cartera", aoa: aoaHist, dateCols: [0], dateFmt: "dd/mm/yyyy" });
     }
 
@@ -8101,8 +8244,10 @@ window._construirPayloadExcel = function(datosMovs) {
             return partes.length ? partes[partes.length - 1] : 'raiz';
         } catch (e) { return 'desconocida'; }
     })();
-    sheets.push({ name: "_meta", aoa: [
-        ["CLAVE", "VALOR"],
+    const _metaExtra = (_extras && _extras.metaExtra) || { cabeceras: [], filas: [] };
+    const _cabMetaExtra = Array.isArray(_metaExtra.cabeceras) ? _metaExtra.cabeceras : [];
+    const aoaMeta = [
+        ["CLAVE", "VALOR"].concat(_cabMetaExtra), // v26: columnas extra de _meta
         ["schemaVersion", (window.SyncSeguro && window.SyncSeguro.SCHEMA_VERSION_SOPORTADA) || 2],
         ["guardadoEn", new Date().toISOString()],
         ["ultimoGuardadoPor", copiaGuardado],
@@ -8111,7 +8256,26 @@ window._construirPayloadExcel = function(datosMovs) {
         ["fijos", listaRec.length],
         ["cartera", listaCartera.length],
         ["historico", listaHist.length]
-    ] });
+    ].map(fila => {
+        const conocidos = (_metaExtra.valoresConocidas || {})[String(fila[0]).toLowerCase()] || [];
+        const salida = fila.slice();
+        for (let c = 0; c < _cabMetaExtra.length; c++) salida.push(_decExtra(conocidos[c]));
+        return salida;
+    });
+    // v26: filas extra de _meta (claves que la app no escribe), tal cual.
+    (Array.isArray(_metaExtra.filas) ? _metaExtra.filas : []).forEach(fila => {
+        const salida = (fila || []).map(_decExtra);
+        while (salida.length < 2 + _cabMetaExtra.length) salida.push('');
+        aoaMeta.push(salida);
+    });
+    sheets.push({ name: "_meta", aoa: aoaMeta });
+
+    // v26: hojas ajenas completas, tal cual (valores).
+    ((_extras && Array.isArray(_extras.hojasAjenas)) ? _extras.hojasAjenas : []).forEach(hoja => {
+        if (!hoja || !hoja.name) return;
+        if (sheets.some(s => String(s.name).toLowerCase() === String(hoja.name).toLowerCase())) return;
+        sheets.push({ name: hoja.name, aoa: (hoja.aoa || []).map(fila => (fila || []).map(_decExtra)) });
+    });
 
     return { sheets };
 };
