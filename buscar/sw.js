@@ -1,5 +1,5 @@
 // sw.js — aiDANaI-Agenda
-const CACHE_NAME = 'aidanai-agenda-v13';
+const CACHE_NAME = 'aidanai-agenda-v14';
 const CACHE_URLS = [
     './',
     './index.html',
