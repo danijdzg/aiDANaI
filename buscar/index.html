@@ -453,7 +453,7 @@ h1 .anio{color:var(--cyan);-webkit-text-fill-color:var(--cyan)}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 14">v14</span>
+    <span id="version" aria-label="Versión 15">v15</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -1161,18 +1161,272 @@ async function excelAEventos(buffer){
     err.codigo = "EXCEL_LECTURA"; throw err;
   }
 }
+/* v15 · Lector tolerante del Excel compartido: la otra agenda (Agenda
+   Dani&Norma, Vercel) escribe Eventos/Tareas con otro formato (cabeceras en
+   minúsculas, fechas ISO con hora, serie de Excel...). Se aceptan alias de
+   cabecera sin mayúsculas/acentos/espacios y cualquier fecha plausible; al
+   guardar se sigue escribiendo el formato de esta app sin perder lo leído. */
+const normCab = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().replace(/[^a-z0-9]/g, "");
+const ALIAS_EVENTOS = {
+  id: ["id", "idevento", "eventid", "uid"],
+  titulo: ["titulo", "title", "nombre", "name", "asunto", "evento"],
+  fecha: ["fecha", "fechainicio", "inicio", "start", "startdate", "fechahora", "datetime", "desde", "dia"],
+  horaInicio: ["horainicio", "hora", "horadeinicio", "starttime", "horainicial"],
+  horaFin: ["horafin", "fin", "end", "endtime", "horafinal", "hasta", "fechafin", "fechahorafin"],
+  todoDia: ["todoeldia", "tododia", "allday", "diaentero", "estodoeldia"],
+  color: ["color", "colour"],
+  avisoMin: ["avisomin", "aviso", "recordatorio", "avisominutos", "reminder", "minutosaviso"],
+  notas: ["notas", "nota", "descripcion", "description", "detalle", "detalles"],
+  repetir: ["repetir", "repeticion", "recurrencia", "recurrence", "repeat"],
+  actualizado: ["actualizado", "updatedat", "actualizacion", "modificado", "modifiedat", "ultimaactualizacion"],
+  usuario: ["usuario", "calendario", "user", "owner", "propietario", "persona", "asignado"]
+};
+const ALIAS_TAREAS = {
+  id: ["id", "idtarea", "taskid", "uid"],
+  titulo: ["titulo", "title", "nombre", "name", "tarea", "asunto"],
+  fecha: ["fecha", "fechainicio", "inicio", "vencimiento", "fechavencimiento", "due", "duedate", "dia"],
+  usuario: ["usuario", "user", "owner", "propietario", "persona", "asignado"],
+  calendario: ["calendario", "calendar"],
+  color: ["color", "colour"],
+  completada: ["completada", "completado", "done", "hecha", "estado", "completa"],
+  prioridad: ["prioridad", "priority"],
+  etiqueta: ["etiqueta", "tag", "categoria", "category"],
+  notas: ["notas", "nota", "descripcion", "description", "detalle", "detalles"],
+  subtareas: ["subtareas", "subtasks", "subtarea"],
+  createdAt: ["createdat", "creado", "fechacreacion", "created"],
+  updatedAt: ["updatedat", "actualizado", "modificado", "modifiedat", "ultimaactualizacion"],
+  deletedAt: ["deletedat", "borrado", "fechaborrado", "eliminado", "deleted"],
+  syncVersion: ["syncversion", "version"],
+  source: ["source", "origen"],
+  deviceId: ["deviceid", "dispositivo", "device"]
+};
+function mapaColumnas(cab, alias){
+  const norm = cab.map(normCab), mapa = {};
+  for (const [campo, nombres] of Object.entries(alias))
+    for (const n of nombres){
+      const i = norm.indexOf(normCab(n));
+      if (i >= 0){ mapa[campo] = i; break; }
+    }
+  return mapa;
+}
+const celda = (f, mapa, campo) => mapa[campo] === undefined ? "" : (f[mapa[campo]] ?? "");
+const textoCelda = v => v instanceof Date ? v.toISOString() : String(v ?? "").trim();
+const fechaValida = (a, m, d) => {
+  if (a < 1900 || a > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const x = new Date(Date.UTC(a, m - 1, d));
+  return x.getUTCFullYear() === a && x.getUTCMonth() === m - 1 && x.getUTCDate() === d;
+};
+const formatoFecha = (a, m, d) => a + "-" + pad(m) + "-" + pad(d);
+const formatoHora = (h, min) => (h >= 0 && h < 24 && min >= 0 && min < 60) ? pad(h) + ":" + pad(min) : null;
+// Fecha y hora de una celda en cualquier formato plausible:
+// Date, serie de Excel, timestamp, YYYY-MM-DD, DD/MM/YYYY, ISO con hora y zona.
+function parseFechaHora(v){
+  if (v === null || v === undefined || v === "") return {};
+  if (v instanceof Date){
+    if (isNaN(v)) return {};
+    return { fecha: aISO(v), hora: formatoHora(v.getHours(), v.getMinutes()) };
+  }
+  if (typeof v === "number" && isFinite(v)){
+    if (v >= 1e11) return parseFechaHora(new Date(v));            // timestamp ms
+    if (v >= 1e9) return parseFechaHora(new Date(v * 1000));      // timestamp s
+    if (v >= 20000){                                               // serie de Excel
+      const dias = Math.floor(v);
+      let minutos = Math.round((v - dias) * 1440);
+      const base = new Date(Date.UTC(1899, 11, 30) + dias * 86400000);
+      if (minutos >= 1440){ minutos -= 1440; base.setUTCDate(base.getUTCDate() + 1); }
+      return {
+        fecha: formatoFecha(base.getUTCFullYear(), base.getUTCMonth() + 1, base.getUTCDate()),
+        hora: minutos ? formatoHora(Math.floor(minutos / 60), minutos % 60) : null
+      };
+    }
+    return {};
+  }
+  const s = String(v).trim();
+  if (!s) return {};
+  if (/^\d+(\.\d+)?$/.test(s) && s.length >= 5) return parseFechaHora(Number(s));
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+  if (m){
+    if (m[7]){ const d = new Date(s); if (!isNaN(d)) return parseFechaHora(d); }
+    const a = +m[1], mes = +m[2], d = +m[3];
+    if (!fechaValida(a, mes, d)) return {};
+    return { fecha: formatoFecha(a, mes, d), hora: m[4] !== undefined ? formatoHora(+m[4], +m[5]) : null };
+  }
+  m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:[ ](\d{1,2}):(\d{2}))?/);
+  if (m && fechaValida(+m[1], +m[2], +m[3]))
+    return { fecha: formatoFecha(+m[1], +m[2], +m[3]), hora: m[4] !== undefined ? formatoHora(+m[4], +m[5]) : null };
+  m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})(?:[ ](\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?)?/i);
+  if (m){
+    let d = +m[1], mes = +m[2], a = +m[3];
+    if (a < 100) a += 2000;
+    if (mes > 12 && d <= 12){ const t = d; d = mes; mes = t; }   // por si viniera MM/DD
+    if (!fechaValida(a, mes, d)) return {};
+    let hora = null;
+    if (m[4] !== undefined){
+      let h = +m[4];
+      if (/pm/i.test(m[6] || "") && h < 12) h += 12;
+      if (/am/i.test(m[6] || "") && h === 12) h = 0;
+      hora = formatoHora(h, +m[5]);
+    }
+    return { fecha: formatoFecha(a, mes, d), hora };
+  }
+  if (/[a-záéíóú]/i.test(s)){ const d = new Date(s); if (!isNaN(d)) return parseFechaHora(d); }
+  return {};
+}
+function parseHora(v){
+  if (v === null || v === undefined || v === "") return null;
+  if (v instanceof Date) return isNaN(v) ? null : formatoHora(v.getHours(), v.getMinutes());
+  if (typeof v === "number" && isFinite(v)){
+    if (v >= 0 && v < 1){                                          // fracción de día de Excel
+      const minutos = Math.round(v * 1440) % 1440;
+      return formatoHora(Math.floor(minutos / 60), minutos % 60);
+    }
+    if (Number.isInteger(v) && v >= 0 && v < 24) return formatoHora(v, 0);
+    const fh = parseFechaHora(v);
+    return fh.hora || null;
+  }
+  const s = String(v).trim();
+  if (!s) return null;
+  const fh = parseFechaHora(s);
+  if (fh.fecha && fh.hora) return fh.hora;
+  let m = s.match(/^(\d{1,2})[:h.](\d{2})(?::\d{2})?\s*(am|pm)?$/i);
+  if (!m) m = s.match(/^(\d{1,2})\s*(am|pm)$/i) && [s, s.match(/^(\d{1,2})/)[1], "00", s.match(/(am|pm)$/i)[1]];
+  if (!m) return null;
+  let h = +m[1];
+  if (/pm/i.test(m[3] || "") && h < 12) h += 12;
+  if (/am/i.test(m[3] || "") && h === 12) h = 0;
+  return formatoHora(h, +m[2]);
+}
+// Marcas de tiempo (actualizado/createdAt/...): se normalizan a ISO si se puede
+function parseMarcaTiempo(v){
+  if (v === null || v === undefined || v === "") return "";
+  if (v === true) return new Date(0).toISOString();
+  if (v instanceof Date) return isNaN(v) ? "" : v.toISOString();
+  if (typeof v === "number" && isFinite(v) && v > 0){
+    if (v >= 1e11) return new Date(v).toISOString();
+    if (v >= 1e9) return new Date(v * 1000).toISOString();
+    if (v >= 20000) return new Date(Date.UTC(1899, 11, 30) + v * 86400000).toISOString();
+    return String(v);
+  }
+  const s = String(v).trim();
+  if (!s) return "";
+  const fh = parseFechaHora(s);
+  if (fh.fecha){
+    if (/Z|[+-]\d{2}:?\d{2}$/.test(s)){ const d = new Date(s); if (!isNaN(d)) return d.toISOString(); }
+    const [a, mes, d] = fh.fecha.split("-").map(Number);
+    const [h, min] = (fh.hora || "00:00").split(":").map(Number);
+    return new Date(a, mes - 1, d, h, min).toISOString();
+  }
+  return s;
+}
+function idEstable(prefijo, partes){
+  const s = partes.join("|");
+  let h1 = 0x811c9dc5, h2 = 5381;
+  for (let i = 0; i < s.length; i++){
+    h1 = Math.imul(h1 ^ s.charCodeAt(i), 0x01000193);
+    h2 = Math.imul(h2, 33) ^ s.charCodeAt(i);
+  }
+  return prefijo + "-" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+function usuarioTolerante(v){
+  const n = normCab(v);
+  if (!n) return "Ambos";
+  const dani = n.includes("dani"), norma = n.includes("norma");
+  if ((dani && norma) || n.includes("ambos") || n.includes("both") || n.includes("losdos")) return "Ambos";
+  if (dani) return "Dani";
+  if (norma) return "Norma";
+  return normalizarUsuario(v);
+}
+const COLORES_NOMBRE = { rojo:"#ff3b30", red:"#ff3b30", naranja:"#ff9500", orange:"#ff9500",
+  amarillo:"#ffcc00", yellow:"#ffcc00", verde:"#34c759", green:"#34c759", turquesa:"#00c7be",
+  teal:"#00c7be", azul:"#007aff", blue:"#007aff", morado:"#af52de", purple:"#af52de",
+  violeta:"#5856d6", rosa:"#ff2d55", pink:"#ff2d55", gris:"#8e8e93", gray:"#8e8e93", grey:"#8e8e93" };
+function colorTolerante(v, defecto){
+  const s = String(v ?? "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(s)) return ("#" + s.slice(1).split("").map(c => c + c).join("")).toLowerCase();
+  const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) return "#" + rgb.slice(1, 4).map(n => Math.min(255, +n).toString(16).padStart(2, "0")).join("");
+  return COLORES_NOMBRE[normCab(s)] || defecto;
+}
+const boolTolerante = v => v === true || v === 1 ||
+  /^(si|true|verdadero|x|1|completada|completado|hecha|done)$/i.test(normCab(v) === "si" ? "si" : String(v ?? "").trim());
+function avisoTolerante(v){
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  const s = String(v).trim().toLowerCase();
+  if (!s || /sin aviso|ninguno|no/.test(s)) return null;
+  const n = parseFloat(s.replace(",", "."));
+  if (!isFinite(n)) return null;
+  if (/d[ií]a/.test(s)) return Math.round(n * 1440);
+  if (/hora|h\b/.test(s)) return Math.round(n * 60);
+  return n;
+}
+function repetirTolerante(v){
+  const n = normCab(v);
+  if (!n) return "";
+  if (/diaria|diario|daily|cadadia/.test(n)) return "diaria";
+  if (/semanal|weekly|cadasemana/.test(n)) return "semanal";
+  if (/mensual|monthly|cadames/.test(n)) return "mensual";
+  if (/anual|yearly|cadaano/.test(n)) return "anual";
+  return "";
+}
+function prioridadTolerante(v){
+  const n = normCab(v);
+  if (/alta|high|urgente|^1$/.test(n)) return "alta";
+  if (/baja|low|^3$/.test(n)) return "baja";
+  return "media";
+}
+function buscarHoja(wb, nombre){
+  const objetivo = normCab(nombre);
+  const exacta = wb.SheetNames.find(n => n === nombre) ||
+    wb.SheetNames.find(n => normCab(n) === objetivo) ||
+    wb.SheetNames.find(n => normCab(n).startsWith(objetivo));
+  return exacta ? { nombre: exacta, ws: wb.Sheets[exacta] } : null;
+}
+const cabecerasParaError = cab => {
+  const lista = cab.map(x => String(x ?? "").trim()).filter(Boolean).join(", ");
+  return lista ? lista.slice(0, 140) : "sin cabeceras";
+};
+const filasConDatosDe = filas =>
+  filas.slice(1).filter(f => f.some(c => String(c ?? "").trim() !== "")).length;
+// Si faltan las columnas clave, se infieren: fecha = columna con más fechas
+// legibles; título = columna de texto más poblada que no sea id ni fecha.
+function inferirColumnas(filas, mapa, conFecha){
+  const nCols = Math.max(0, ...filas.map(f => f.length));
+  if (conFecha && mapa.fecha === undefined){
+    let mejor = -1, mejorN = 0;
+    for (let c = 0; c < nCols; c++){
+      const n = filas.slice(1).filter(f => parseFechaHora(f[c]).fecha).length;
+      if (n > mejorN){ mejorN = n; mejor = c; }
+    }
+    if (mejor >= 0) mapa.fecha = mejor;
+  }
+  if (mapa.titulo === undefined){
+    let mejor = -1, mejorN = 0;
+    for (let c = 0; c < nCols; c++){
+      if (c === mapa.fecha || c === mapa.id) continue;
+      const n = filas.slice(1).filter(f =>
+        typeof f[c] === "string" && f[c].trim() && !parseFechaHora(f[c]).fecha).length;
+      if (n > mejorN){ mejorN = n; mejor = c; }
+    }
+    if (mejor >= 0) mapa.titulo = mejor;
+  }
+  return mapa;
+}
 async function leerExcelNube(buffer){
   await cargarScript(CDN.xlsx);
   if (!buffer || !buffer.byteLength)
     throw new Error("el archivo descargado está vacío");
   const wb = XLSX.read(new Uint8Array(buffer), { type: "array", cellDates: false });
-  hojasAjenas = wb.SheetNames.filter(n => n !== HOJA && n !== HOJA_TAREAS).map(n => ({
+  const hojaEv = buscarHoja(wb, HOJA), hojaTa = buscarHoja(wb, HOJA_TAREAS);
+  const propias = new Set([hojaEv && hojaEv.nombre, hojaTa && hojaTa.nombre].filter(Boolean));
+  hojasAjenas = wb.SheetNames.filter(n => !propias.has(n)).map(n => ({
     nombre: n,
     filas: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "" })
   }));
   const tareasNube = leerTareasExcel(wb);
-  const ws = wb.Sheets[HOJA];
-  if (!ws){
+  if (!hojaEv){
     // Sin hoja Eventos no hay borrado legítimo: se registra la base tal cual
     // y la fusión conserva los eventos locales; al guardar se recrea la hoja.
     const datos = { eventos: [], tareas: tareasNube };
@@ -1180,82 +1434,100 @@ async function leerExcelNube(buffer){
     if (etagPendiente){ guardarEtag(etagPendiente); etagPendiente = null; }
     return datos;
   }
-  const filas = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-  const cab = (filas[0] || []).map(x => String(x).trim());
-  const idx = n => cab.indexOf(n);
-  const out = [];
+  const filas = XLSX.utils.sheet_to_json(hojaEv.ws, { header: 1, defval: "" });
+  const cab = (filas[0] || []).map(x => String(x ?? "").trim());
+  const mapa = inferirColumnas(filas, mapaColumnas(cab, ALIAS_EVENTOS), true);
+  const out = [], generados = new Set();
   for (let i = 1; i < filas.length; i++){
     const f = filas[i];
-    const id = String(f[idx("Id")] || "").trim();
-    let fecha = String(f[idx("Fecha")] || "").trim();
-    if (/^\d{2}\/\d{2}\/\d{4}$/.test(fecha)){ const [d,m,a] = fecha.split("/"); fecha = `${a}-${m}-${d}`; }
-    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) continue;
-    const aviso = f[idx("AvisoMin")];
+    if (!f.some(c => String(c ?? "").trim() !== "")) continue;
+    let fh = parseFechaHora(celda(f, mapa, "fecha"));
+    if (!fh.fecha){   // último recurso: buscar una fecha en cualquier celda de la fila
+      for (let c = 0; c < f.length && !fh.fecha; c++)
+        if (c !== mapa.id && c !== mapa.titulo) fh = parseFechaHora(f[c]);
+    }
+    if (!fh.fecha) continue;
+    const titulo = textoCelda(celda(f, mapa, "titulo")) || "Sin título";
+    const inicio = parseHora(celda(f, mapa, "horaInicio")) || fh.hora || "";
+    const fhFin = parseFechaHora(celda(f, mapa, "horaFin"));
+    const fin = parseHora(celda(f, mapa, "horaFin")) || fhFin.hora || "";
+    const usuario = usuarioTolerante(celda(f, mapa, "usuario"));
+    const notas = textoCelda(celda(f, mapa, "notas"));
+    let id = textoCelda(celda(f, mapa, "id"));
+    if (!id){
+      id = idEstable("ev-ext", [titulo, fh.fecha, inicio, fin, usuario, notas]);
+      if (generados.has(id)) continue;   // misma fila repetida en la nube
+      generados.add(id);
+    }
     out.push({
-      id,
-      titulo: String(f[idx("Titulo")] || ""),
-      fecha,
-      inicio: String(f[idx("HoraInicio")] || "").slice(0, 5),
-      fin: String(f[idx("HoraFin")] || "").slice(0, 5),
-      todoDia: /^s[ií]$/i.test(String(f[idx("TodoElDia")] || "").trim()),
-      color: COLORES.includes(String(f[idx("Color")]).trim()) ? String(f[idx("Color")]).trim() : COLORES[5],
-      avisoMin: aviso === "" || aviso === null || aviso === undefined ? null : Number(aviso),
-      notas: String(f[idx("Notas")] || ""),
-      repetir: ["diaria","semanal","mensual","anual"].includes(String(f[idx("Repetir")]).trim()) ? String(f[idx("Repetir")]).trim() : "",
-      actualizado: String(f[idx("Actualizado")] || ""),
-      // Excel antiguo sin columna Usuario: idx devuelve -1 y queda «Ambos»
-      usuario: normalizarUsuario(idx("Usuario") >= 0 ? f[idx("Usuario")] : "")
+      id, titulo,
+      fecha: fh.fecha,
+      inicio, fin,
+      todoDia: boolTolerante(celda(f, mapa, "todoDia")) || (!inicio && !fin),
+      color: colorTolerante(celda(f, mapa, "color"), COLORES[5]),
+      avisoMin: avisoTolerante(celda(f, mapa, "avisoMin")),
+      notas,
+      repetir: repetirTolerante(celda(f, mapa, "repetir")),
+      actualizado: parseMarcaTiempo(celda(f, mapa, "actualizado")),
+      usuario
     });
   }
-  // Hoja con filas de datos pero ninguna legible: no es un vaciado legítimo,
-  // se aborta sin guardar el eTag para no sobrescribir el Excel de la nube.
-  const filasConDatos = filas.slice(1).filter(f => f.some(c => String(c ?? "").trim() !== "")).length;
-  if (filasConDatos > 0 && out.length === 0)
-    throw new Error("La hoja Eventos trae datos que no se han podido leer; no se tocará el Excel");
+  // Hoja con filas de datos pero ninguna interpretable ni así: no es un
+  // vaciado legítimo; se aborta sin guardar el eTag y se dicen las cabeceras.
+  if (filasConDatosDe(filas) > 0 && out.length === 0)
+    throw new Error("La hoja Eventos trae datos que no se han podido leer (cabeceras: " +
+      cabecerasParaError(cab) + "); no se tocará el Excel");
   const datos = { eventos: out, tareas: tareasNube };
   registrarBaseNube(datos);
   if (etagPendiente){ guardarEtag(etagPendiente); etagPendiente = null; } // eTag solo tras parseo correcto
   return datos;
 }
 function leerTareasExcel(wb){
-  const ws = wb.Sheets[HOJA_TAREAS];
-  if (!ws) return [];
-  const filas = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-  const cab = (filas[0] || []).map(x => String(x).trim());
-  const idx = n => cab.indexOf(n);
-  const val = (f, n) => idx(n) >= 0 ? f[idx(n)] : "";
-  const out = [];
+  const hoja = buscarHoja(wb, HOJA_TAREAS);
+  if (!hoja) return [];
+  const filas = XLSX.utils.sheet_to_json(hoja.ws, { header: 1, defval: "" });
+  const cab = (filas[0] || []).map(x => String(x ?? "").trim());
+  const mapa = inferirColumnas(filas, mapaColumnas(cab, ALIAS_TAREAS), false);
+  const out = [], generados = new Set();
   for (let i = 1; i < filas.length; i++){
     const f = filas[i];
-    const id = String(val(f, "id") || "").trim();
-    if (!id) continue;
-    let fecha = String(val(f, "fecha") || "").trim();
-    if (/^\d{2}\/\d{2}\/\d{4}$/.test(fecha)){ const [d,m,a] = fecha.split("/"); fecha = `${a}-${m}-${d}`; }
-    if (fecha && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) fecha = "";
-    const usuario = normalizarUsuario(val(f, "usuario") || val(f, "calendario"));
-    const prio = String(val(f, "prioridad") || "media").trim().toLowerCase();
+    if (!f.some(c => String(c ?? "").trim() !== "")) continue;
+    const titulo = textoCelda(celda(f, mapa, "titulo"));
+    let id = textoCelda(celda(f, mapa, "id"));
+    if (!id && !titulo) continue;
+    const fh = parseFechaHora(celda(f, mapa, "fecha"));
+    const usuario = usuarioTolerante(celda(f, mapa, "usuario") || celda(f, mapa, "calendario"));
+    const notas = textoCelda(celda(f, mapa, "notas"));
+    const createdAt = parseMarcaTiempo(celda(f, mapa, "createdAt"));
+    if (!id){
+      id = idEstable("ta-ext", [titulo, fh.fecha || "", usuario, notas, createdAt]);
+      if (generados.has(id)) continue;
+      generados.add(id);
+    }
+    const subtareas = celda(f, mapa, "subtareas");
     out.push({
       id,
-      titulo: String(val(f, "titulo") || ""),
-      fecha, usuario,
-      calendario: String(val(f, "calendario") || usuario),
-      color: String(val(f, "color") || COLOR_USUARIO[usuario]),
-      completada: val(f, "completada") === true || String(val(f, "completada")).trim().toLowerCase() === "true" || /^s[ií]$/i.test(String(val(f, "completada")).trim()),
-      prioridad: ["alta","media","baja"].includes(prio) ? prio : "media",
-      etiqueta: String(val(f, "etiqueta") || ""),
-      notas: String(val(f, "notas") || ""),
-      subtareas: String(val(f, "subtareas") || ""),
-      createdAt: String(val(f, "createdAt") || ""),
-      updatedAt: String(val(f, "updatedAt") || ""),
-      deletedAt: String(val(f, "deletedAt") || ""),
-      syncVersion: val(f, "syncVersion") ?? "",
-      source: String(val(f, "source") || ""),
-      deviceId: String(val(f, "deviceId") || "")
+      titulo: titulo || "Sin título",
+      fecha: fh.fecha || "",
+      usuario,
+      calendario: textoCelda(celda(f, mapa, "calendario")) || usuario,
+      color: colorTolerante(celda(f, mapa, "color"), COLOR_USUARIO[usuario]),
+      completada: boolTolerante(celda(f, mapa, "completada")),
+      prioridad: prioridadTolerante(celda(f, mapa, "prioridad")),
+      etiqueta: textoCelda(celda(f, mapa, "etiqueta")),
+      notas,
+      subtareas: typeof subtareas === "string" ? subtareas : JSON.stringify(subtareas ?? []),
+      createdAt,
+      updatedAt: parseMarcaTiempo(celda(f, mapa, "updatedAt")),
+      deletedAt: parseMarcaTiempo(celda(f, mapa, "deletedAt")),
+      syncVersion: celda(f, mapa, "syncVersion") ?? "",
+      source: textoCelda(celda(f, mapa, "source")),
+      deviceId: textoCelda(celda(f, mapa, "deviceId"))
     });
   }
-  const filasConDatos = filas.slice(1).filter(f => f.some(c => String(c ?? "").trim() !== "")).length;
-  if (filasConDatos > 0 && out.length === 0)
-    throw new Error("La hoja Tareas trae datos que no se han podido leer; no se tocará el Excel");
+  if (filasConDatosDe(filas) > 0 && out.length === 0)
+    throw new Error("La hoja Tareas trae datos que no se han podido leer (cabeceras: " +
+      cabecerasParaError(cab) + "); no se tocará el Excel");
   return out;
 }
 // Fusión de tareas: por id gana updatedAt más reciente; tumbas y deletedAt ocultan
