@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v26 · 22-12-2026';
+    window.APP_VERSION = 'v27 · 22-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -1705,7 +1705,7 @@ DN
 <button class="btn-mini-head tool-yellow" id="mode-local" onclick="cambiarModo('local')">
 <span class="material-icons">folder</span>
 </button>
-<button class="btn-mini-head tool-blue" id="mode-cloud" onclick="cambiarModo('cloud')">
+<button class="btn-mini-head tool-blue" id="mode-cloud" onclick="cambiarModo('cloud', {avisarSinBase:true})">
 <span class="material-icons">cloud</span>
 </button>
 <input type="file" id="file-input" accept=".xlsx, .xls" style="display: none;">
@@ -2578,7 +2578,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v26 · 22-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v27 · 22-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -5925,11 +5925,16 @@ const FMT_EUR0 = window.FinanceModel.format.raw.eur0;
 const FMT_PCT  = window.FinanceModel.format.raw.pct;
 const FMT_NUM  = window.FinanceModel.format.raw.numMin2; // minFrac:2, SIN maxFrac
 const FMT_EUR2 = window.FinanceModel.format.raw.eur2;
-function cambiarModo(modo) {
+function cambiarModo(modo, opts) {
     window.modoNube = (modo === 'cloud');
-    // Pasar a nube sin haber descargado no autoriza a subir el
-    // estado actual (podría ser un Excel local antiguo).
-    if (modo === 'cloud' && window.SyncSeguro) {
+    // v27: pasar a nube sin haber descargado sigue sin autorizar a
+    // subir el estado actual (podría ser un Excel local antiguo: la
+    // puerta SIN_BASE_NUBE de saveFile no cambia), pero ya no se
+    // avisa en cada arranque. Al iniciar, la app activa el modo nube
+    // ANTES de descargar, así que el aviso saltaba siempre aunque no
+    // hubiera nada que guardar. Solo se avisa si Dani toca él el
+    // botón de nube sin haber descargado (opts.avisarSinBase).
+    if (modo === 'cloud' && opts && opts.avisarSinBase && window.SyncSeguro) {
         const b = window.SyncSeguro.base();
         if (!b || b.origen !== 'nube') {
             if (typeof notify === 'function') notify('☁️ Descarga primero el Excel de OneDrive antes de guardar en la nube.', 'warning');
@@ -8314,6 +8319,17 @@ window._saveQueueState = {
 
 window.guardarUniversal = async function(nuevasFilas, opts) {
     const _skipEmit = !!(opts && opts.skipEmit);
+    // v27: si la descarga inicial de OneDrive aún está en curso y
+    // todavía no hay base de nube, este guardado la espera en
+    // silencio (la descarga reaplica el journal al terminar) en vez
+    // de chocar con SIN_BASE_NUBE y mostrar el aviso. Sin descarga
+    // en curso no se espera nada y la puerta sigue intacta: nunca se
+    // sube a ciegas sin base válida.
+    if (window.modoNube && window._arranqueNubePromise &&
+        !(window.SyncSeguro && window.SyncSeguro.base() &&
+          window.SyncSeguro.base().origen === 'nube')) {
+        try { await window._arranqueNubePromise; } catch (e) { /* el guardado decide abajo */ }
+    }
     const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
     const FM = window.FinanceModel;
 
@@ -8660,7 +8676,12 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         exitoGlobal = false;
         // Fallo: las operaciones quedan en el journal durable.
         if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
-        if (errorCritico && (errorCritico.code === 'SIN_BASE_NUBE' || errorCritico.code === 'ESQUEMA_MAYOR' || errorCritico.code === 'ANTI_VACIADO_GUARDADO')) {
+        if (errorCritico && errorCritico.code === 'SIN_BASE_NUBE') {
+            // v27: ya no es el aviso de cada arranque; solo si la
+            // descarga no se pudo hacer. Los cambios quedan en el
+            // móvil (journal + copia cifrada) y se subirán al conectar.
+            if (typeof notify === 'function') notify('📱 Cambios guardados en el móvil. Se subirán a OneDrive cuando se pueda descargar.', 'warning');
+        } else if (errorCritico && (errorCritico.code === 'ESQUEMA_MAYOR' || errorCritico.code === 'ANTI_VACIADO_GUARDADO')) {
             if (typeof notify === 'function') notify('🛡️ ' + errorCritico.message, 'error');
         } else if (typeof notify === 'function') {
             notify('📶 No se pudo guardar. Los cambios quedan pendientes en este dispositivo.', 'warning');
@@ -10992,12 +11013,18 @@ const hasToken = typeof oneDrive !== 'undefined' && oneDrive.msalInstance && one
 if (esWeb || pideNube || hasToken) {
 if (typeof cambiarModo === 'function') cambiarModo('cloud');
 if (typeof oneDrive !== 'undefined') {
+// v27: la descarga inicial queda registrada para que un guardado
+// que llegue mientras tanto la espere en silencio en vez de
+// chocar con la puerta SIN_BASE_NUBE y mostrar el aviso molesto.
+window._arranqueNubePromise = (async () => {
 const token = await oneDrive.getToken().catch(() => null);
 if (token) {
 if (typeof iniciarSistema === 'function') await iniciarSistema();
 } else if (!(window.CopiaLocal && await window.CopiaLocal.intentarAperturaLocal())) {
 if (typeof mostrarEstado === 'function') notify("⚠️ Nube pausada. Pulsa el botón para conectar.", "warning");
 }
+})();
+await window._arranqueNubePromise;
 }
 } else {
             if (typeof cambiarModo === 'function') cambiarModo('local');
