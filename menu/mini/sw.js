@@ -1,11 +1,11 @@
-const CACHE_NAME = 'aidanai-menu-mini-v1'; // Caché propia del menú mini (menu/mini), separada de la del menú principal
+const CACHE_NAME = 'aidanai-menu-mini-v2'; // Caché propia del menú mini (menu/mini), separada de la del menú principal
 const CACHE_PREFIX = 'aidanai-menu-mini-';
 const urlsToCache = [
   './',
   './index.html',
   './manifest.json',
-  './icon-192-mini.png',
-  './icon-512-mini.png'
+  './icon-192-mini-v2.png',
+  './icon-512-mini-v2.png'
 ];
 
 // 1. INSTALACIÓN: Precargar y forzar actualización
