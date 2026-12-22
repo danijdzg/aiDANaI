@@ -19,8 +19,6 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     
-    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
-    
    <style>
     :root { 
         --safe-top: env(safe-area-inset-top);
@@ -560,6 +558,7 @@ body {
         expr: '',
         fresh: true,
         chart: null,
+        apexPromise: null,
         
         audioCtx: null,
         audioEnabled: false,
@@ -581,7 +580,6 @@ body {
             this.renderHistory(); 
             this.initAudio();
             this.unlockAudio();
-            this.initInlineChart();
             
             if ('serviceWorker' in navigator && !window.location.href.startsWith('blob:')) {
                 navigator.serviceWorker.register('./service-worker.js').catch(() => {});
@@ -1249,7 +1247,29 @@ body {
             `;
         },
         
-        initInlineChart() {
+        loadApexCharts() {
+            if (window.ApexCharts) return Promise.resolve();
+            if (this.apexPromise) return this.apexPromise;
+            this.apexPromise = new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = 'https://cdn.jsdelivr.net/npm/apexcharts@8.10.1/dist/apexcharts.min.js';
+                script.integrity = 'sha384-tjShcqjx0E7P4TAUQ/VxPV6GgdeXBZuLtoHFCqvkX0Pns877kl1FwUJzyda5ZhFS';
+                script.crossOrigin = 'anonymous';
+                script.onload = () => window.ApexCharts ? resolve() : reject(new Error('ApexCharts no disponible'));
+                script.onerror = () => { this.apexPromise = null; script.remove(); reject(new Error('No se pudo cargar ApexCharts')); };
+                document.head.appendChild(script);
+            });
+            return this.apexPromise;
+        },
+
+        async initInlineChart() {
+            if (this.chart) return;
+            try {
+                await this.loadApexCharts();
+            } catch(e) {
+                console.warn('Gráfico no disponible:', e);
+                return;
+            }
             if (this.chart) return;
             
             this.chart = new ApexCharts(document.querySelector("#chart-container"), {
@@ -1269,6 +1289,8 @@ body {
         
         async updateChartData(days) {
             try {
+                await this.initInlineChart();
+                if (!this.chart) return;
                 const res = await fetch(`https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=eur&days=${days}`);
                 const data = await res.json();
                 if(this.chart) {
