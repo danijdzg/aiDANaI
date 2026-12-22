@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v23 · 22-12-2026';
+    window.APP_VERSION = 'v25 · 22-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -1685,6 +1685,9 @@ input:not(:placeholder-shown) + .btn-clear-input { opacity: 1; pointer-events: a
         <button class="pin-btn" onclick="teclaPin(0)">0</button>
         <button class="pin-btn action" onclick="borrarPin()"><span class="material-icons" style="font-size: 28px;">backspace</span></button>
     </div>
+    <button id="btn-huella-pin" type="button" onclick="window.Huella && window.Huella.entrar()" style="display:none; margin-top:22px; width:100%; padding:14px; border-radius:999px; border:1px solid rgba(0,184,255,0.6); background:rgba(0,184,255,0.12); color:#fff; font-size:16px; font-weight:800; cursor:pointer;">
+        <span class="material-icons" style="vertical-align:middle; margin-right:6px;">fingerprint</span> Entrar con huella
+    </button>
 </div>
 </div>
 <div id="app-viewport"></div>
@@ -2423,6 +2426,24 @@ DN
     </div>
 </div>
 
+<!-- ②b v25 · HUELLA (solo móvil) -->
+<div class="master-card" style="margin-top:20px; border-color: rgba(0,184,255,0.4); background: linear-gradient(180deg, rgba(0,184,255,0.06) 0%, #000 100%);">
+    <div class="card-header">
+        <span class="card-title" style="color:#00B8FF!important;">👆 HUELLA</span>
+        <span style="font-size:10px; color:#888; font-weight:600;">Solo en el móvil</span>
+    </div>
+    <div style="padding: 5px 15px 15px 15px;">
+        <p id="huella-estado" style="font-size:12px; color:#ccc; margin:0 0 12px 0; line-height:1.5;">Comprobando si este aparato puede usar huella…</p>
+        <button id="btn-huella-activar" class="full-btn" onclick="window.Huella && window.Huella.activar()" style="display:none; background:#00B8FF; color:#000; font-weight:800; border:none;">
+            <span class="material-icons" style="vertical-align:middle; margin-right:5px">fingerprint</span> ACTIVAR HUELLA
+        </button>
+        <button id="btn-huella-desactivar" class="full-btn" onclick="window.Huella && window.Huella.desactivar(true)" style="display:none; background:#1c1c1e; color:#fff; font-weight:800; border:1px solid #444;">
+            DESACTIVAR HUELLA
+        </button>
+        <p style="font-size:10px; color:#777; margin:10px 0 0 0; line-height:1.4;">En el ordenador se entra siempre con el PIN. En el móvil, si la huella falla o la cancelas, el PIN sigue funcionando igual.</p>
+    </div>
+</div>
+
 <!-- ③ CAJA FUERTE · BACKUPS -->
 <div class="master-card" style="margin-top:20px; border-color: rgba(57,255,20,0.4); background: linear-gradient(180deg, rgba(57,255,20,0.05) 0%, #000 100%);">
     <div class="card-header">
@@ -2557,7 +2578,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v23 · 22-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v25 · 22-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -9472,6 +9493,8 @@ notify('🔒 Actualizando PIN...', 'loading');
 await PinSecurity.guardarNuevo(newVal, { skipSave: true });
 // 5. Actualizar sesión activa
 PinSecurity.setSession(newVal);
+// v25: si la huella estaba activada en este móvil, pasa al PIN nuevo
+try { if (window.Huella) await window.Huella.trasCambioPin(newVal); } catch (e) {}
 // 6. v23: la copia cifrada del móvil pasa a abrirse con el PIN nuevo
 try {
 localStorage.removeItem('DATA_ENCRIPTADA');
@@ -10415,6 +10438,179 @@ const banner = document.getElementById('pwa-install-banner');
 if (banner) banner.style.display = 'none';
 }
 })(); // fin initPWA
+
+// ═══════════════════════════════════════════════════════════
+// 👆 v25 · HUELLA SOLO EN MÓVIL (PIN siempre de respaldo)
+// Cambio mínimo sobre v23: no toca MSAL, datos ni guardado.
+// Al activar (ya dentro con PIN) se guarda el PIN cifrado con
+// una clave de este móvil que no se puede sacar; al entrar con
+// huella se recupera solo para abrir la sesión y la copia
+// cifrada de la v23. En PC nunca se ofrece huella.
+// ═══════════════════════════════════════════════════════════
+// v25 HUELLA INICIO
+window.Huella = (() => {
+    const LS_KEY = 'aidanai_huella_v1';
+    let _soporte = null;
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    function esMovil() {
+        try {
+            if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean')
+                return navigator.userAgentData.mobile;
+            const ua = navigator.userAgent || '';
+            const uaMovil = /Android|iPhone|iPod/i.test(ua);
+            const tactil = (navigator.maxTouchPoints || 0) > 0 &&
+                window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+            const pantallaPequena = Math.min(screen.width || 9999, screen.height || 9999) <= 900;
+            return !!(uaMovil && tactil && pantallaPequena);
+        } catch (e) { return false; }
+    }
+    async function soportada() {
+        if (_soporte !== null) return _soporte;
+        try {
+            _soporte = !!(window.PublicKeyCredential && navigator.credentials &&
+                await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+        } catch (e) { _soporte = false; }
+        return _soporte;
+    }
+    function registro() {
+        try { const r = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+              return (r && r.credId && r.iv && r.ct) ? r : null; } catch (e) { return null; }
+    }
+    const _b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    const _unb64 = t => { t = t.replace(/-/g,'+').replace(/_/g,'/'); while (t.length % 4) t += '=';
+        return Uint8Array.from(atob(t), c => c.charCodeAt(0)); };
+    function _db() {
+        return new Promise((ok, mal) => {
+            const req = indexedDB.open('aidanai-huella', 1);
+            req.onupgradeneeded = () => req.result.createObjectStore('claves');
+            req.onsuccess = () => ok(req.result);
+            req.onerror = () => mal(req.error);
+        });
+    }
+    async function _claveMovil(crear) {
+        const db = await _db();
+        const leer = () => new Promise((ok, mal) => {
+            const r = db.transaction('claves').objectStore('claves').get('clave');
+            r.onsuccess = () => ok(r.result || null); r.onerror = () => mal(r.error);
+        });
+        let clave = await leer();
+        if (!clave && crear) {
+            clave = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
+            await new Promise((ok, mal) => {
+                const r = db.transaction('claves','readwrite').objectStore('claves').put(clave, 'clave');
+                r.onsuccess = () => ok(); r.onerror = () => mal(r.error);
+            });
+        }
+        db.close();
+        return clave;
+    }
+    async function _cifrarPin(pin) {
+        const clave = await _claveMovil(true);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, clave, enc.encode(pin));
+        return { iv: _b64(iv), ct: _b64(ct) };
+    }
+    async function _descifrarPin(reg) {
+        const clave = await _claveMovil(false);
+        if (!clave) throw new Error('sin clave del móvil');
+        const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: _unb64(reg.iv) }, clave, _unb64(reg.ct));
+        return dec.decode(claro);
+    }
+    function _msg(texto, color) {
+        const m = document.getElementById('auth-message');
+        if (m) { m.innerText = texto; m.style.color = color || '#FFFFFF'; }
+    }
+    async function refrescarBotonPin() {
+        const btn = document.getElementById('btn-huella-pin');
+        if (!btn) return;
+        btn.style.display = (esMovil() && registro() && await soportada()) ? 'block' : 'none';
+    }
+    async function refrescarUI() {
+        const estado = document.getElementById('huella-estado');
+        const bAct = document.getElementById('btn-huella-activar');
+        const bDes = document.getElementById('btn-huella-desactivar');
+        if (!estado || !bAct || !bDes) return;
+        bAct.style.display = 'none'; bDes.style.display = 'none';
+        if (!esMovil()) { estado.innerText = 'Estás en el ordenador: aquí se entra solo con el PIN. La huella se activa desde el móvil.'; return; }
+        if (!(await soportada())) { estado.innerText = 'Este móvil o navegador no ofrece huella a la app. Seguirás entrando con tu PIN, sin perder nada.'; return; }
+        if (registro()) {
+            estado.innerText = '✅ Huella activada en este móvil. Al abrir la app verás el botón «Entrar con huella»; el PIN sigue valiendo siempre.';
+            bDes.style.display = 'block';
+        } else {
+            estado.innerText = 'Pulsa «ACTIVAR HUELLA» y confirma con tu dedo. Después podrás entrar con la huella en este móvil, sin teclear el PIN.';
+            bAct.style.display = 'block';
+        }
+    }
+    async function activar() {
+        if (!esMovil()) { if (typeof notify === 'function') notify('La huella solo se activa desde el móvil. En el PC se entra con PIN.', 'warning'); return; }
+        if (!(await soportada())) { if (typeof notify === 'function') notify('Este móvil no ofrece huella a la app. Sigue con tu PIN.', 'warning'); refrescarUI(); return; }
+        const pin = (typeof PinSecurity !== 'undefined' && PinSecurity.getSession()) || '';
+        if (!/^\d{4}$/.test(pin)) { if (typeof notify === 'function') notify('Primero entra con tu PIN y luego activa la huella aquí.', 'warning'); return; }
+        try {
+            const cred = await navigator.credentials.create({ publicKey: {
+                challenge: crypto.getRandomValues(new Uint8Array(32)),
+                rp: { name: 'aiDANaI-Ctas' },
+                user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'dani', displayName: 'Dani' },
+                pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+                authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+                timeout: 60000, attestation: 'none'
+            }});
+            const cifrado = await _cifrarPin(pin);
+            localStorage.setItem(LS_KEY, JSON.stringify({ credId: _b64(cred.rawId), iv: cifrado.iv, ct: cifrado.ct }));
+            if (typeof notify === 'function') notify('✅ Huella activada. La próxima vez entra con tu dedo.', 'success');
+        } catch (e) {
+            if (typeof notify === 'function') notify('No se activó la huella (cancelada o no disponible). Tu PIN sigue igual.', 'warning');
+        }
+        refrescarUI(); refrescarBotonPin();
+    }
+    async function desactivar(avisar) {
+        try { localStorage.removeItem(LS_KEY); } catch (e) {}
+        try { const db = await _db();
+            await new Promise(ok => { const r = db.transaction('claves','readwrite').objectStore('claves').delete('clave');
+                r.onsuccess = r.onerror = () => ok(); });
+            db.close(); } catch (e) {}
+        if (avisar && typeof notify === 'function') notify('Huella desactivada en este móvil. Entrarás con tu PIN.', 'success');
+        refrescarUI(); refrescarBotonPin();
+    }
+    async function entrar() {
+        if (!esMovil()) return; // en PC, solo PIN
+        const reg = registro();
+        if (!reg) { _msg('Introduce PIN'); return; }
+        try {
+            await navigator.credentials.get({ publicKey: {
+                challenge: crypto.getRandomValues(new Uint8Array(32)),
+                allowCredentials: [{ type: 'public-key', id: _unb64(reg.credId) }],
+                userVerification: 'required', timeout: 60000
+            }});
+            const pin = await _descifrarPin(reg);
+            const ok = (typeof PinSecurity !== 'undefined') && await PinSecurity.verificar(pin);
+            if (!ok) { // PIN cambiado en otro sitio: huella vieja fuera
+                await desactivar(false);
+                _msg('Tu PIN cambió: entra con el PIN nuevo y reactiva la huella en Ajustes.', '#ff5252');
+                return;
+            }
+            PinSecurity.setSession(pin); // así la copia cifrada v23 se abre igual que con PIN
+            window._pinIntentosFallidos = 0; window._pinBloqueadoHasta = 0;
+            window.desbloquearApp();
+            if (window.UserConfigManager) { window.UserConfigManager.aplicar(); window.UserConfigManager.iniciar(); }
+        } catch (e) {
+            _msg('Huella no reconocida o cancelada. Introduce tu PIN.', '#ff5252');
+            if (navigator.vibrate) navigator.vibrate(50);
+        }
+    }
+    async function trasCambioPin(pinNuevo) {
+        const reg = registro();
+        if (!reg) return;
+        try {
+            const cifrado = await _cifrarPin(pinNuevo);
+            localStorage.setItem(LS_KEY, JSON.stringify({ credId: reg.credId, iv: cifrado.iv, ct: cifrado.ct }));
+        } catch (e) { await desactivar(false); }
+        refrescarUI();
+    }
+    return { esMovil, soportada, registro, activar, desactivar, entrar, refrescarBotonPin, refrescarUI, trasCambioPin };
+})();
+// v25 HUELLA FIN
+
 // ═══════════════════════════════════════════════════════════
 // UI DE SEGURIDAD BLINDADA (SIN ERRORES DE REDECLARACIÓN)
 // ═══════════════════════════════════════════════════════════
@@ -10435,6 +10631,7 @@ window.mostrarPin = function() {
     window.actualizarPuntosPin();
     const msg = document.getElementById('auth-message');
     if(msg) { msg.innerText = "Introduce PIN"; msg.style.color = "#FFFFFF"; }
+    if (window.Huella) window.Huella.refrescarBotonPin(); // v25: botón huella solo en móvil
 };
 window._pinIntentosFallidos = 0;
 window._pinBloqueadoHasta = 0;
@@ -10545,6 +10742,7 @@ window.desbloquearApp = function() {
 
     // 4. Marcamos que la app ya está desbloqueada
     window._appDesbloqueada = true;
+    if (window.Huella) window.Huella.refrescarUI(); // v25: tarjeta huella en Ajustes
 
     // ---> 🚀 ARRANCAMOS EL EFECTO DE NÚMEROS MIENTRAS CARGA <---
     if (typeof window.iniciarAnimacionCargaNumeros === 'function') {
@@ -10608,6 +10806,7 @@ configurarSeguridad: function() {
         msg.innerText = "Introduce PIN";
         msg.style.color = "#FFFFFF";
     }
+    if (window.Huella) window.Huella.refrescarBotonPin(); // v25: botón huella solo en móvil
 },
 configurarCargaDatos: async function() {
 // A) Configurar botón oculto de subida de Excel local
