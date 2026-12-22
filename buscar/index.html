@@ -437,6 +437,9 @@ h1 .anio{color:var(--cyan);-webkit-text-fill-color:var(--cyan)}
   body{background:#050505 !important}
   #marco-f7{border-color:#1a1a1d;box-shadow:0 40px 90px rgba(0,0,0,.85),0 0 0 2px rgba(100,210,255,.16),inset 0 0 0 1px rgba(255,255,255,.05)}
 }
+/* ===== v12 · versión visible discreta en la fila de estado ===== */
+#estado-txt{min-width:0}
+#version{margin-left:auto;flex:none;font-size:11px;font-weight:700;color:var(--cyan);opacity:.75}
 </style>
 </head>
 <body>
@@ -450,6 +453,7 @@ h1 .anio{color:var(--cyan);-webkit-text-fill-color:var(--cyan)}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
+    <span id="version" aria-label="Versión 12">v12</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -1099,6 +1103,34 @@ async function eventosAExcel(){
   return XLSX.write(wb, { bookType: "xlsx", type: "array", compression: true });
 }
 let hojasAjenas = null; // hojas del Excel que no son Eventos ni Tareas: se conservan al guardar
+/* v12 · Guarda anti-vaciado: baseNube = ids vivos del último Excel de la nube
+   leído bien. Si al guardar se pierde TODO lo que había en la nube sin
+   borrados explícitos (tumbas / deletedAt), no se sube nada y se avisa.
+   Una hoja ausente o vacía nunca cuenta como borrado legítimo. */
+let baseNube = null;        // { eventos:Set, tareas:Set } o null si aún no se ha leído la nube en esta sesión
+let etagPendiente = null;   // eTag descargado: solo se guarda tras parsear bien el Excel
+function registrarBaseNube(datos){
+  baseNube = {
+    eventos: new Set((datos.eventos || []).map(ev => ev.id)),
+    tareas: new Set((datos.tareas || []).filter(t => !t.deletedAt).map(t => t.id))
+  };
+}
+function comprobarAntiVaciado(){
+  if (!baseNube) return;
+  const vivosEv = new Set(eventos.map(ev => ev.id));
+  const vivosTa = new Set(tareas.filter(t => !t.deletedAt).map(t => t.id));
+  const explicadosEv = new Set(Object.keys(tumbas()));
+  const explicadosTa = new Set(Object.keys(tumbasTareas())
+    .concat(tareas.filter(t => t.deletedAt).map(t => t.id)));
+  const pierdeTodo = (base, vivos, explicados) =>
+    base.size > 0 && [...base].every(id => !vivos.has(id) && !explicados.has(id));
+  if (pierdeTodo(baseNube.eventos, vivosEv, explicadosEv) ||
+      pierdeTodo(baseNube.tareas, vivosTa, explicadosTa)){
+    const e = new Error("Anti-vaciado: la nube tenía datos y el guardado los perdería todos sin borrados explícitos");
+    e.codigo = "ANTI_VACIADO";
+    throw e;
+  }
+}
 async function excelAEventos(buffer){
   await cargarScript(CDN.xlsx);
   const wb = XLSX.read(new Uint8Array(buffer), { type: "array", cellDates: false });
@@ -1108,7 +1140,14 @@ async function excelAEventos(buffer){
   }));
   const tareasNube = leerTareasExcel(wb);
   const ws = wb.Sheets[HOJA];
-  if (!ws) return { eventos: [], tareas: tareasNube };
+  if (!ws){
+    // Sin hoja Eventos no hay borrado legítimo: se registra la base tal cual
+    // y la fusión conserva los eventos locales; al guardar se recrea la hoja.
+    const datos = { eventos: [], tareas: tareasNube };
+    registrarBaseNube(datos);
+    if (etagPendiente){ guardarEtag(etagPendiente); etagPendiente = null; }
+    return datos;
+  }
   const filas = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
   const cab = (filas[0] || []).map(x => String(x).trim());
   const idx = n => cab.indexOf(n);
@@ -1136,7 +1175,15 @@ async function excelAEventos(buffer){
       usuario: normalizarUsuario(idx("Usuario") >= 0 ? f[idx("Usuario")] : "")
     });
   }
-  return { eventos: out, tareas: tareasNube };
+  // Hoja con filas de datos pero ninguna legible: no es un vaciado legítimo,
+  // se aborta sin guardar el eTag para no sobrescribir el Excel de la nube.
+  const filasConDatos = filas.slice(1).filter(f => f.some(c => String(c ?? "").trim() !== "")).length;
+  if (filasConDatos > 0 && out.length === 0)
+    throw new Error("La hoja Eventos trae datos que no se han podido leer; no se tocará el Excel");
+  const datos = { eventos: out, tareas: tareasNube };
+  registrarBaseNube(datos);
+  if (etagPendiente){ guardarEtag(etagPendiente); etagPendiente = null; } // eTag solo tras parseo correcto
+  return datos;
 }
 function leerTareasExcel(wb){
   const ws = wb.Sheets[HOJA_TAREAS];
@@ -1174,6 +1221,9 @@ function leerTareasExcel(wb){
       deviceId: String(val(f, "deviceId") || "")
     });
   }
+  const filasConDatos = filas.slice(1).filter(f => f.some(c => String(c ?? "").trim() !== "")).length;
+  if (filasConDatos > 0 && out.length === 0)
+    throw new Error("La hoja Tareas trae datos que no se han podido leer; no se tocará el Excel");
   return out;
 }
 // Fusión de tareas: por id gana updatedAt más reciente; tumbas y deletedAt ocultan
@@ -1236,10 +1286,15 @@ async function token(interactivo){
 const GRAPH = "https://graph.microsoft.com/v1.0/me/drive/root:/" + encodeURIComponent(EXCEL_NOMBRE);
 async function descargarNube(tk){
   const meta = await fetch(GRAPH + "?$select=id,eTag", { headers: { Authorization: "Bearer " + tk } });
-  if (meta.status === 404) return null;               // aún no existe: se creará al subir
+  if (meta.status === 404){                          // aún no existe: se creará al subir
+    baseNube = { eventos: new Set(), tareas: new Set() };
+    hojasAjenas = [];
+    guardarEtag(null);
+    return null;
+  }
   if (!meta.ok) throw new Error("OneDrive respondió " + meta.status);
   const mj = await meta.json().catch(() => ({}));
-  if (mj.eTag) guardarEtag(mj.eTag);
+  etagPendiente = mj.eTag || null;                    // se guarda en excelAEventos, tras parsear bien
   const res = await fetch(GRAPH + ":/content", { headers: { Authorization: "Bearer " + tk } });
   if (!res.ok) throw new Error("Descarga fallida (" + res.status + ")");
   return res.arrayBuffer();
@@ -1248,15 +1303,10 @@ function guardarEtag(e){
   etag = e || null;
   try { etag ? localStorage.setItem("agenda_etag", etag) : localStorage.removeItem("agenda_etag"); } catch(_){}
 }
-async function subirNube(tk){
-  const bytes = await eventosAExcel();
-  const cabeceras = {
-    Authorization: "Bearer " + tk,
-    "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  };
-  if (etag) cabeceras["If-Match"] = etag;
-  const res = await fetch(GRAPH + ":/content", { method: "PUT", headers: cabeceras, body: bytes });
-  if (res.status === 412){                            // conflicto: fusionar y reintentar una vez
+async function subirNube(tk, esReintento412){
+  // Nunca subir a ciegas: si en esta sesión aún no se ha leído la nube,
+  // descargar y fusionar primero (así tampoco se pierden las hojas ajenas).
+  if (!baseNube){
     const buffer = await descargarNube(tk);
     if (buffer){
       const datosNube = await excelAEventos(buffer);
@@ -1264,23 +1314,30 @@ async function subirNube(tk){
       tareas = fusionarTareas(tareas, datosNube.tareas);
       await guardarLocal(); render();
     }
-    return subirNubeSinEtag(tk);
+  }
+  comprobarAntiVaciado();                             // si quedaría vacío sin borrados, no se sube
+  const bytes = await eventosAExcel();
+  const cabeceras = {
+    Authorization: "Bearer " + tk,
+    "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  };
+  if (etag) cabeceras["If-Match"] = etag;
+  const res = await fetch(GRAPH + ":/content", { method: "PUT", headers: cabeceras, body: bytes });
+  if (res.status === 412){                            // conflicto: re-descargar, fusionar y reintentar con el eTag fresco
+    if (esReintento412) throw new Error("Conflicto al guardar (412) dos veces seguidas");
+    const buffer = await descargarNube(tk);
+    if (buffer){
+      const datosNube = await excelAEventos(buffer);  // registra base y guarda el eTag nuevo tras parsear
+      eventos = fusionar(eventos, datosNube.eventos);
+      tareas = fusionarTareas(tareas, datosNube.tareas);
+      await guardarLocal(); render();
+    }
+    return subirNube(tk, true);                       // reintento siempre con If-Match, nunca PUT incondicional
   }
   if (!res.ok) throw new Error("Subida fallida (" + res.status + ")");
   const j = await res.json().catch(() => ({}));
   guardarEtag(j.eTag || res.headers.get("eTag"));
-}
-async function subirNubeSinEtag(tk){
-  const bytes = await eventosAExcel();
-  const res = await fetch(GRAPH + ":/content", {
-    method: "PUT",
-    headers: { Authorization: "Bearer " + tk,
-      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-    body: bytes
-  });
-  if (!res.ok) throw new Error("Subida fallida (" + res.status + ")");
-  const j = await res.json().catch(() => ({}));
-  guardarEtag(j.eTag || res.headers.get("eTag"));
+  registrarBaseNube({ eventos, tareas });             // la nube ya es lo que acabamos de subir
 }
 
 /* ---------------- Estado y cola de guardado ---------------- */
@@ -1304,8 +1361,8 @@ function marcarPendiente(){
   temporizadorSubida = setTimeout(sincronizar, 600);   // agrupa guardados seguidos
 }
 async function sincronizar(){
-  if (!cuenta) return;
-  if (subiendo){ otraVez = true; return; }
+  if (!cuenta) return false;
+  if (subiendo){ otraVez = true; return false; }
   subiendo = true;
   pintarEstado("sync", "Sincronizando con OneDrive…");
   try {
@@ -1314,10 +1371,18 @@ async function sincronizar(){
     pendienteNube = false;
     try { localStorage.removeItem("agenda_pendiente"); } catch(e){}
     estadoBase();
+    return true;
   } catch(e){
-    pintarEstado("err", navigator.onLine
-      ? "Error al sincronizar · se reintentará"
-      : "Sin conexión · pendiente de subir");
+    // Si falla, pendienteNube sigue activo: nunca se pinta «Guardado ✓»
+    if (e && e.codigo === "ANTI_VACIADO"){
+      pintarEstado("err", "⚠️ No subido: quedaría vacío");
+      toast("⚠️ No se subió a OneDrive: la agenda quedaría vacía. Tus datos de la nube están a salvo");
+    } else {
+      pintarEstado("err", navigator.onLine
+        ? "Error al sincronizar · se reintentará"
+        : "Sin conexión · pendiente de subir");
+    }
+    return false;
   } finally {
     subiendo = false;
     if (otraVez){ otraVez = false; sincronizar(); }
@@ -1335,8 +1400,9 @@ async function conectarYSincronizar(){
       await guardarLocal(); render();
     }
     pendienteNube = true;
-    await sincronizar();
-    toast("Agenda conectada con OneDrive ☁️");
+    const ok = await sincronizar();
+    toast(ok ? "Agenda conectada con OneDrive ☁️"
+             : "Conectada, pero no se pudo guardar en OneDrive");
   } catch(e){
     console.warn(e);
     pintarEstado("err", "No se pudo conectar · revisa la URI en Azure");
@@ -1374,7 +1440,9 @@ document.addEventListener("visibilitychange", () => {
       const tk = await token(false);
       const buffer = await descargarNube(tk);
       if (buffer){
-        eventos = fusionar(eventos, await excelAEventos(buffer));
+        const datosNube = await excelAEventos(buffer);
+        eventos = fusionar(eventos, datosNube.eventos);
+        tareas = fusionarTareas(tareas, datosNube.tareas);
         await guardarLocal(); render();
       }
       if (pendienteNube) sincronizar(); else estadoBase();

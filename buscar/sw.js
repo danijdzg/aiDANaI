@@ -1,5 +1,5 @@
 // sw.js — aiDANaI-Agenda
-const CACHE_NAME = 'aidanai-agenda-v10';
+const CACHE_NAME = 'aidanai-agenda-v12';
 const CACHE_URLS = [
     './',
     './index.html',
@@ -20,8 +20,11 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
     e.waitUntil(
+        // Solo cachés propias de la Agenda: nunca las de otras apps del origen
         caches.keys().then(keys =>
-            Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+            Promise.all(keys
+                .filter(k => k.startsWith('aidanai-agenda-') && k !== CACHE_NAME)
+                .map(k => caches.delete(k)))
         )
     );
     self.clients.claim();
