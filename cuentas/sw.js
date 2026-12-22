@@ -1,9 +1,24 @@
-// sw.js
-const CACHE_NAME = 'aidanai-v17'; // 🏷️ v17 · 22-12-2026 — misma versión que window.APP_VERSION en index.html
+// sw.js — aiDANaI-Ctas v19 · 22-12-2026 (misma versión que window.APP_VERSION en index.html)
+// 🛡️ CACHÉ ACOTADA (v19): cuentas y pruebas comparten origen y los
+// mismos archivos, así que el nombre de caché se deriva de la
+// carpeta del scope (cuentas/pruebas) en tiempo de ejecución: cada
+// copia tiene la suya y no se pisan. Prefijo propio
+// 'aidanai-cuentas-<carpeta>-': al activarse solo se borran cachés
+// con ese prefijo, nunca las de agenda/calculadora/menú ni las de
+// la otra copia.
+const CARPETA_SCOPE = (function() {
+    try {
+        const partes = new URL(self.registration.scope).pathname.split('/').filter(Boolean);
+        const carpeta = partes.length ? partes[partes.length - 1] : 'raiz';
+        return carpeta.toLowerCase().replace(/[^a-z0-9-]/g, '-') || 'raiz';
+    } catch (e) { return 'raiz'; }
+})();
+const CACHE_PREFIX = 'aidanai-cuentas-' + CARPETA_SCOPE + '-';
+const CACHE_NAME = CACHE_PREFIX + 'v19';
 const CACHE_URLS = [
     './', 
     './index.html', 
-    './manifest.json', './icon-192-v17.png', './icon-512-v17.png', './icon-512-maskable-v17.png', './apple-touch-icon-v17.png', './favicon.ico', 
+    './manifest.json', './icon-192-v19.png', './icon-512-v19.png', './icon-512-maskable-v19.png', './apple-touch-icon-v19.png', './favicon.ico', 
     'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
     'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js',
     'https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js',
@@ -30,11 +45,15 @@ self.addEventListener('message', e => {
     }
 });
 
-// 2. ACTIVACIÓN: Limpiamos cachés antiguas
+// 2. ACTIVACIÓN: solo se borran cachés PROPIAS antiguas (mismo
+// prefijo de esta carpeta). Las de agenda/calculadora/menú y las de
+// la otra copia (cuentas/pruebas) no se tocan.
 self.addEventListener('activate', e => {
     e.waitUntil(
         caches.keys().then(keys =>
-            Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+            Promise.all(keys
+                .filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
+                .map(k => caches.delete(k)))
         ).then(() => self.clients.claim())
     );
 });
@@ -76,12 +95,14 @@ self.addEventListener('fetch', e => {
                 }
                 return networkResponse;
             }).catch(() =>
-                caches.match(e.request, { ignoreSearch: true }).then(cached =>
-                    cached || caches.match('./index.html', { ignoreSearch: true }).then(fallback =>
+                caches.open(CACHE_NAME).then(cachePropia =>
+                    cachePropia.match(e.request, { ignoreSearch: true }).then(cached =>
+                    cached || cachePropia.match('./index.html', { ignoreSearch: true }).then(fallback =>
                         fallback || new Response('Sin conexión', {
                             status: 503,
                             headers: { 'Content-Type': 'text/plain; charset=utf-8' }
                         })
+                    )
                     )
                 )
             )
@@ -91,7 +112,7 @@ self.addEventListener('fetch', e => {
 
     // 🟢 REGLA 3: Recursos estáticos (JS, CSS, fuentes, manifest) -> Stale-While-Revalidate
     e.respondWith(
-        caches.match(e.request, { ignoreSearch: true }).then(cachedResponse => {
+        caches.open(CACHE_NAME).then(cachePropia => cachePropia.match(e.request, { ignoreSearch: true })).then(cachedResponse => {
             const fetchPromise = fetch(e.request).then(networkResponse => {
                 if (url.startsWith('http') && networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
                     const clone = networkResponse.clone();
