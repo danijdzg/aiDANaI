@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-menu-mini-v5'; // Caché propia del menú mini (menu/mini), separada de la del menú principal
+const CACHE_NAME = 'aidanai-menu-mini-v6'; // Caché propia del menú mini (menu/mini), separada de la del menú principal
 const CACHE_PREFIX = 'aidanai-menu-mini-';
 const urlsToCache = [
   './',
