@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-menu-mini-v4) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-menu-mini-v5) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1139,12 +1139,59 @@
         @media (min-width:501px){
             .phone-screen{ --item-size:100px; --orbit-ry:198px; }
         }
+
+        /* ══ MINI v5 · NOMBRES LEGIBLES + BTC Y ZEC EN PASTILLAS SEPARADAS ══ */
+        /* Nombres grandes, en blanco puro sobre fondo oscuro casi opaco */
+        .orbit-item__label,
+        #item-cuentas-prueba .orbit-item__label{
+            top:calc(100% + 10px);
+            font-size:1rem; font-weight:800; letter-spacing:.3px;
+            text-transform:none; color:#fff;
+            padding:5px 15px; border-radius:999px;
+            background:rgba(0,0,0,.84);
+            border:1.5px solid var(--glow);
+            box-shadow:0 6px 18px rgba(0,0,0,.65), 0 0 14px var(--glow);
+            text-shadow:0 1px 4px #000;
+        }
+        /* Widgets en dos filas: tiempo arriba; BTC y ZEC, cada uno en su
+           pastilla, en la fila de debajo. Nada se monta con reloj ni órbita */
+        :root{ --menu-cy:52.8dvh; --orbit-ry:min(188px,21dvh); --fab-size:clamp(158px,43vw,178px); }
+        .top-widgets{
+            top:calc(var(--clock-top) + 158px);
+            flex-direction:column; align-items:center; flex-wrap:nowrap; gap:8px;
+        }
+        .crypto-row{ display:flex; justify-content:center; gap:8px; max-width:98vw; }
+        .crypto-row .widget-pill{ position:static; }
+        .crypto-pill{
+            gap:6px; padding:7px 11px; font-size:.84rem; font-weight:600;
+            font-variant-numeric:tabular-nums; white-space:nowrap;
+            background:rgba(5,5,12,.78); border:1px solid rgba(255,255,255,.28);
+        }
+        .crypto__zec{ color:#d8b4fe; }
+        @media (max-width:480px){
+            .top-widgets{ flex-wrap:nowrap; width:98vw; gap:8px; }
+            .top-widgets .widget-pill{ padding:7px 11px; font-size:.84rem; gap:6px; }
+            .crypto-pill{ font-size:.82rem; padding:7px 10px; }
+        }
+        @media (max-height:820px){
+            :root{ --menu-cy:53dvh; --orbit-ry:min(160px,20.5dvh); }
+            .top-widgets{ top:calc(var(--clock-top) + 140px); gap:6px; }
+            .crypto-pill{ font-size:.78rem; padding:6px 9px; }
+            .orbit-item__label, #item-cuentas-prueba .orbit-item__label{ font-size:.94rem; }
+        }
+        @media (min-width:501px){
+            .phone-screen{ --menu-cy:483px; --orbit-ry:188px; --fab-size:178px; }
+            .phone-screen .top-widgets{ top:174px; width:403.8px; }
+            .phone-screen .orbit-item__label,
+            .phone-screen #item-cuentas-prueba .orbit-item__label{ font-size:1rem; }
+            .phone-screen .crypto-pill{ font-size:.84rem; padding:7px 11px; }
+        }
     </style>
 </head>
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-hidden="true">v4</div>
+    <div class="app-version" aria-hidden="true">v5</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -1180,7 +1227,10 @@
         </div>
         <div class="top-widgets">
             <div id="weather-widget" class="widget-pill" role="status" aria-label="Tiempo actual"></div>
-            <div id="crypto-ticker" class="widget-pill" role="status" aria-label="Precio de Bitcoin"></div>
+            <div class="crypto-row">
+                <div id="crypto-btc" class="widget-pill crypto-pill" role="status" aria-label="Precio de Bitcoin"></div>
+                <div id="crypto-zec" class="widget-pill crypto-pill" role="status" aria-label="Precio de Zcash"></div>
+            </div>
         </div>
         <div id="quote-container" class="quote-container quote-container--bottom quote-container--loading">
             <p id="quote-text" class="quote__text">&nbsp;</p>
@@ -2106,26 +2156,26 @@
             startWeather();
             setInterval(startWeather, 30 * 60 * 1000);
 
-            // Mini-ticker cripto (CoinGecko, sin clave): solo BTC en euros.
-            const tickerEl = $('crypto-ticker');
-            const COINS = [['bitcoin','BTC','crypto__btc',0]];
+            // Mini-ticker cripto (CoinGecko, sin clave): BTC y ZEC en euros,
+            // cada uno en su propia pastilla para que no se monten.
+            const COINS = [
+                ['bitcoin', 'BTC', 'crypto__btc', 0, $('crypto-btc')],
+                ['zcash',   'ZEC', 'crypto__zec', 2, $('crypto-zec')]
+            ];
             const fmtEUR = (v, dec) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: dec, maximumFractionDigits: dec });
             const loadCrypto = async () => {
                 try {
-                    const d = await fetchJSON('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur&include_24hr_change=true');
-                    const parts = [];
-                    for (const [id, sym, cls, dec] of COINS) {
+                    const d = await fetchJSON('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,zcash&vs_currencies=eur&include_24hr_change=true');
+                    for (const [id, sym, cls, dec, el] of COINS) {
                         const c = d && d[id];
-                        if (!c || typeof c.eur !== 'number') continue;
+                        if (!c || typeof c.eur !== 'number' || !el) continue;
                         const chg = typeof c.eur_24h_change === 'number' ? c.eur_24h_change : null;
                         const chgHtml = chg === null ? '' :
                             ' <span class="crypto__chg--' + (chg >= 0 ? 'up' : 'down') + '">' + (chg >= 0 ? '▲' : '▼') +
                             Math.abs(chg).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%</span>';
-                        parts.push('<span><span class="crypto__sym ' + cls + '">' + sym + '</span> ' + fmtEUR(c.eur, dec) + chgHtml + '</span>');
+                        el.innerHTML = '<span class="crypto__sym ' + cls + '">' + sym + '</span> ' + fmtEUR(c.eur, dec) + chgHtml;
+                        el.classList.add('widget-pill--visible');
                     }
-                    if (!parts.length) return;
-                    tickerEl.innerHTML = parts.join('');
-                    tickerEl.classList.add('widget-pill--visible');
                 } catch (_) { /* rate-limit o sin red: se mantiene el último dato */ }
             };
             loadCrypto();
