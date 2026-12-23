@@ -1,10 +1,10 @@
-const CACHE_NAME = 'aidanai-menu-v24'; // Subimos la versión para forzar la actualización
+const CACHE_NAME = 'aidanai-menu-v25'; // Subimos la versión para forzar la actualización
 const urlsToCache = [
   './',
   './index.html',
   './manifest.json',
-  './icon-192-v24.png',
-  './icon-512-v24.png'
+  './icon-192-v25.png',
+  './icon-512-v25.png'
 ];
 
 // 1. INSTALACIÓN: Precargar y forzar actualización
