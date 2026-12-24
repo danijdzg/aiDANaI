@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v34 · 24-12-2026';
+    window.APP_VERSION = 'v35 · 24-12-2026';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -100,6 +100,322 @@
             temporizador = setTimeout(intentar, 60);
         };
     })();
+
+    // 🔄 v35 · VOLVER A LA RAMA CUENTAS DESDE TODO (postMessage):
+    // Todo mantiene esta app viva en un iframe y, al volver Dani a la
+    // rama Cuentas, manda {type:'aidanai-volver-rama', rama:'cuentas'}.
+    // Solo se acepta con el mismo origen exacto. Entonces se hace una
+    // sincronización suave SIN recargar: token silencioso (nunca popup
+    // de Microsoft sin que Dani toque nada), comprobación de eTag como
+    // la descarga silenciosa de cargarDesdeNube y, solo si cambió,
+    // oneDrive.loadFile() + procesarLibroLeido() de siempre (base,
+    // journal, anti-vaciado y fusión intactos; Excel aidanai-ctas.xlsx).
+    // SOLO si es seguro en ese momento: app desbloqueada, sin
+    // formulario/modal abierto, sin cambios pendientes sin subir
+    // (journal vacío, sin conflictos y sin diff estado-vs-base), sin
+    // guardado ni descarga en curso, en modo nube con base de nube
+    // válida de esta cuenta/archivo y con conexión. Si no es seguro
+    // no se pisa nada: aviso tranquilo breve y reintento cada 2 s
+    // (máx. 10 min) para cuando cierre el formulario, termine de
+    // subir o vuelva internet; el siguiente volver también reintenta.
+    // La seguridad se vuelve a comprobar DESPUÉS de descargar y
+    // justo antes de aplicar: si mientras tanto abrió un formulario
+    // o apareció un pendiente, lo descargado se descarta, se restaura
+    // el eTag anterior (para no dar por visto lo no aplicado) y se
+    // reintenta luego. Durante la sincronización se reutiliza la
+    // puerta v27 (_sincronizandoArranque + _arranqueNubePromise):
+    // un guardado que llegue en ese rato espera en silencio y luego
+    // sube ya contra la base nueva, en vez de chocar con la descarga.
+    // Pastilla «Actualizando…» mientras tanto; la hora verde ✓ solo
+    // la pone la confirmación de la nube (eTag igual confirmado por
+    // OneDrive, o procesarLibroLeido tras descargar), como ya hacía.
+    // === v35-volver-rama: inicio ===
+    window._v35VolverRama = (function() {
+        var enCurso = false;
+        var pendiente = false;
+        var otraVez = false;
+        var temporizador = null;
+        var avisoMostrado = false;
+        var limite = 0;
+        var proximoCompleto = 0;
+        var MODALES = ['modal-manual', 'modal-confirmacion', 'modal-cartera-pos',
+            'modal-extracto', 'modal-desglose-cuentas', 'spotlight-modal',
+            'calc-modal', 'modal-sync-v21'];
+        function visible(el) {
+            if (!el) return false;
+            try {
+                var cs = window.getComputedStyle(el);
+                return cs.display !== 'none' && cs.visibility !== 'hidden';
+            } catch (e) { return false; }
+        }
+        function modalAbierto() {
+            for (var i = 0; i < MODALES.length; i++) {
+                if (visible(document.getElementById(MODALES[i]))) return true;
+            }
+            try {
+                var activos = document.querySelectorAll('.modal-overlay.active');
+                for (var j = 0; j < activos.length; j++) {
+                    if (visible(activos[j])) return true;
+                }
+            } catch (e) { /* sin querySelectorAll: basta la lista de ids */ }
+            return false;
+        }
+        function drive() {
+            // oneDrive es un const del script principal: antes de que
+            // ese script se ejecute, leerlo lanza (TDZ) y se trata
+            // como «aún no listo», nunca como sesión válida.
+            try { return oneDrive; } catch (e) { return null; }
+        }
+        // '' = seguro sincronizar. completo=false: solo comprobaciones
+        // baratas (para el reintento); completo=true añade el diff
+        // estado-vs-base, que hashea todos los registros.
+        // ignorarPropia=true al re-comprobar tras descargar: nuestras
+        // propias banderas de descarga/puerta no cuentan como ajenas.
+        function motivoNoSeguro(completo, ignorarPropia) {
+            if (!window._appDesbloqueada || visible(document.getElementById('auth-overlay'))) return 'bloqueada';
+            if (!navigator.onLine) return 'sin-conexion';
+            if (modalAbierto() || window.idEnEdicion) return 'formulario';
+            if (window.AppState && window.AppState.isSaving) return 'guardando';
+            if (window._saveQueueState && window._saveQueueState.pending) return 'guardando';
+            if (!ignorarPropia && (window._sincronizandoArranque || window._descargaNubeEnCurso)) return 'descargando';
+            if (!window.modoNube) return 'local';
+            var SS = window.SyncSeguro;
+            if (!SS || typeof SS.base !== 'function' || typeof SS.leerJournal !== 'function') return 'sin-base';
+            var base = SS.base();
+            if (!base || base.origen !== 'nube' || !base.eTag || !base.fileId) return 'sin-base';
+            var d = drive();
+            if (!d) return 'sin-base';
+            if (d.accountId && base.accountId && String(d.accountId) !== String(base.accountId)) return 'sin-base';
+            if (d.fileId && String(d.fileId) !== String(base.fileId)) return 'sin-base';
+            var ops;
+            try { ops = SS.leerJournal().ops || []; } catch (e) { return 'pendientes'; }
+            for (var i = 0; i < ops.length; i++) {
+                if (ops[i] && ops[i].estado === 'conflicto') return 'conflicto';
+            }
+            if (window._journalConflictos > 0) return 'conflicto';
+            if (ops.length) return 'pendientes';
+            if (completo) {
+                try {
+                    if (SS.cambiosDesdeBase().hay) return 'pendientes';
+                } catch (e) { return 'pendientes'; }
+            }
+            return '';
+        }
+        function avisar(texto) {
+            if (avisoMostrado) return;
+            avisoMostrado = true;
+            // 'info' se cierra solo: aviso tranquilo, sin alarma fija.
+            if (typeof window.notify === 'function') window.notify(texto, 'info');
+        }
+        function avisarSegun(motivo) {
+            if (motivo === 'sin-conexion') avisar('📵 Sin conexión: sigues con tu copia');
+            else if (motivo === 'formulario' || motivo === 'pendientes' ||
+                     motivo === 'conflicto' || motivo === 'local' || motivo === 'sin-base') {
+                avisar('Hay datos nuevos pendientes de actualizar');
+            }
+            // bloqueada/guardando/descargando: transitorio, sin aviso;
+            // el reintento sincroniza en cuanto se libere.
+        }
+        function pastillaActualizando() {
+            var p = document.getElementById('pastilla-guardado');
+            if (p) {
+                p.textContent = 'Actualizando…';
+                p.title = 'Actualizando desde OneDrive…';
+                p.style.color = '#FF9F1C';
+            }
+            var dot = document.getElementById('semaforo-dot');
+            if (dot) {
+                dot.style.backgroundColor = '#FF9F1C';
+                dot.style.boxShadow = '0 0 10px #FF9F1C';
+                dot.classList.add('parpadeo-neon');
+            }
+        }
+        function restaurarPastilla() {
+            // Vuelve al estado real anterior (pendiente/copia/✓ hora
+            // antigua): nunca se inventa una hora verde nueva.
+            if (window.AppState && typeof window.AppState.actualizarSemaforo === 'function') {
+                window.AppState.actualizarSemaforo(
+                    window.AppState.hayPendientes() ? 'amarillo' : 'verde');
+            }
+        }
+        function programarReintento() {
+            if (temporizador || !pendiente) return;
+            if (Date.now() > limite) { pendiente = false; return; }
+            temporizador = setTimeout(function() {
+                temporizador = null;
+                intentar();
+            }, 2000);
+        }
+        async function intentar() {
+            if (enCurso) { otraVez = true; return; }
+            if (!pendiente) return;
+            if (Date.now() > limite) { pendiente = false; return; }
+            var completo = Date.now() >= proximoCompleto;
+            var motivo = motivoNoSeguro(completo, false);
+            if (motivo) {
+                // El diff completo no se repite cada 2 s si ya dijo
+                // que hay pendientes/conflicto: siguiente en 15 s.
+                if (completo && (motivo === 'pendientes' || motivo === 'conflicto')) {
+                    proximoCompleto = Date.now() + 15000;
+                }
+                avisarSegun(motivo);
+                programarReintento();
+                return;
+            }
+            if (!completo) { programarReintento(); return; }
+            enCurso = true;
+            pendiente = false;
+            var parar = false;
+            var aplicado = false;
+            var resolverPuerta = null;
+            window._descargaNubeEnCurso = true;
+            window._sincronizandoArranque = true;
+            window._arranqueNubePromise = new Promise(function(resolve) { resolverPuerta = resolve; });
+            pastillaActualizando();
+            try {
+                var d = drive();
+                if (!d || typeof d.getToken !== 'function' || typeof d.loadFile !== 'function' ||
+                    typeof window.procesarLibroLeido !== 'function') {
+                    parar = true;
+                    restaurarPastilla();
+                    avisar('Hay datos nuevos pendientes de actualizar');
+                    return;
+                }
+                var token;
+                try {
+                    // Solo silencioso: sin sesión no se abre Microsoft
+                    // por sorpresa; se sigue con la copia y se dice.
+                    token = await d.getToken(false, { soloSilencioso: true });
+                } catch (eToken) {
+                    parar = true;
+                    restaurarPastilla();
+                    avisar('☁️ Sin sesión de OneDrive: sigues con tu copia');
+                    return;
+                }
+                // El token silencioso fija la cuenta activa: si no es
+                // la de la base, no se descarga nada de otra cuenta.
+                var base = window.SyncSeguro.base();
+                if ((d.accountId && base.accountId && String(d.accountId) !== String(base.accountId)) ||
+                    (d.fileId && String(d.fileId) !== String(base.fileId))) {
+                    parar = true;
+                    restaurarPastilla();
+                    avisar('Hay datos nuevos pendientes de actualizar');
+                    return;
+                }
+                var id = await d.getFileId();
+                // Suave: si OneDrive confirma el mismo eTag que ya
+                // tenemos aplicado, no se descarga el Excel entero.
+                var eTagAplicado = d.lastETag || base.eTag;
+                if (eTagAplicado && typeof window.fetchWithTimeout === 'function') {
+                    var resMeta = await window.fetchWithTimeout(
+                        'https://graph.microsoft.com/v1.0/me/drive/items/' + id + '?$select=eTag',
+                        { headers: { Authorization: 'Bearer ' + token } }, 30000);
+                    if (resMeta && resMeta.ok) {
+                        var meta = await resMeta.json();
+                        if (meta && meta.eTag && String(meta.eTag) === String(eTagAplicado)) {
+                            d.lastETag = meta.eTag;
+                            window._abiertoSinConexion = false;
+                            window._syncEstado = {
+                                tipo: 'descargado',
+                                hora: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+                            };
+                            restaurarPastilla();
+                            aplicado = true;
+                            return;
+                        }
+                    }
+                    // Metadatos no OK: loadFile() de siempre decide
+                    // (incluido su manejo de 404), no se inventa nada.
+                }
+                var eTagPrevio = d.lastETag;
+                var descargaPrevia = d._ultimaDescarga;
+                var wb = await d.loadFile();
+                // Re-comprobación justo antes de aplicar: si Dani
+                // abrió un formulario o apareció un pendiente mientras
+                // descargaba, lo descargado NO se aplica encima.
+                var motivo2 = motivoNoSeguro(true, true);
+                if (motivo2) {
+                    d.lastETag = eTagPrevio;
+                    d._ultimaDescarga = descargaPrevia;
+                    pendiente = true;
+                    if (motivo2 === 'pendientes' || motivo2 === 'conflicto') {
+                        proximoCompleto = Date.now() + 15000;
+                    }
+                    restaurarPastilla();
+                    avisarSegun(motivo2);
+                    return;
+                }
+                try {
+                    await window.procesarLibroLeido(wb, { origen: 'nube', baseMeta: d._ultimaDescarga });
+                } catch (eProc) {
+                    // Anti-vaciado/esquema/hoja ausente ya avisaron (o
+                    // Dani canceló la confirmación): no se reintenta en
+                    // bucle ni se duplica la alarma, y el eTag vuelve
+                    // al anterior porque nada quedó aplicado.
+                    d.lastETag = eTagPrevio;
+                    d._ultimaDescarga = descargaPrevia;
+                    parar = true;
+                    restaurarPastilla();
+                    var msgProc = String((eProc && eProc.message) || eProc || '');
+                    if (!/Importación|esquema|No encuentro|No se ha cambiado/i.test(msgProc)) {
+                        avisar('Hay datos nuevos pendientes de actualizar');
+                    }
+                    if (window.AppLog) window.AppLog.warn('v35VolverRama.procesar', eProc);
+                    return;
+                }
+                aplicado = true;
+                // Igual que cargarDesdeNube: si el journal reaplicó
+                // pendientes, se suben ahora que hay base nueva. Sin
+                // await: guardarUniversal espera nuestra puerta v27
+                // y continúa en cuanto el finally la resuelva.
+                if (window.SyncSeguro.hayPendientes() &&
+                    !window.SyncSeguro.journalTieneBorradoTotal() &&
+                    typeof window.guardarUniversal === 'function') {
+                    window.guardarUniversal(undefined, { skipEmit: true }).catch(function() {});
+                }
+            } catch (e) {
+                restaurarPastilla();
+                pendiente = true;
+                if (!navigator.onLine) {
+                    avisar('📵 Sin conexión: sigues con tu copia');
+                } else {
+                    proximoCompleto = Date.now() + 30000;
+                    avisar('Hay datos nuevos pendientes de actualizar');
+                }
+                if (window.AppLog) window.AppLog.warn('v35VolverRama', e);
+            } finally {
+                enCurso = false;
+                window._descargaNubeEnCurso = false;
+                window._sincronizandoArranque = false;
+                if (resolverPuerta) resolverPuerta();
+                if (parar) pendiente = false;
+                if (otraVez) {
+                    otraVez = false;
+                    pendiente = true;
+                    limite = Math.max(limite, Date.now() + 10 * 60 * 1000);
+                    if (aplicado) avisoMostrado = false;
+                }
+                if (pendiente) programarReintento();
+            }
+        }
+        function solicitar() {
+            pendiente = true;
+            avisoMostrado = false;
+            limite = Date.now() + 10 * 60 * 1000;
+            proximoCompleto = 0;
+            if (enCurso) { otraVez = true; return; }
+            intentar();
+        }
+        window.addEventListener('message', function(event) {
+            if (!event || event.origin !== window.location.origin) return;
+            var data = event.data;
+            if (!data || typeof data !== 'object') return;
+            if (data.type !== 'aidanai-volver-rama' || data.rama !== 'cuentas') return;
+            solicitar();
+        });
+        return { solicitar: solicitar, _motivoNoSeguro: motivoNoSeguro };
+    })();
+    // === v35-volver-rama: fin ===
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -2654,7 +2970,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v34 · 24-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v35 · 24-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -6159,10 +6475,14 @@ window.iniciarCargaNube = async function() {
 // 2. LÓGICA DE DESCARGA DE ONEDRIVE
 async function cargarDesdeNube(esSilencioso = false) {
     if (!window.modoNube) return;
+    // v35: una sola descarga de nube a la vez (la suave al volver
+    // desde Todo marca la misma bandera mientras descarga/aplica).
+    if (window._descargaNubeEnCurso) return false;
     // v22: descargar mientras una subida está en curso movía la base
     // bajo la foto y la fusión 412 borraba en silencio el gasto nuevo
     // de la nube. La descarga espera al siguiente refresco.
     if (window.AppState && window.AppState.isSaving) return false;
+    window._descargaNubeEnCurso = true;
     try {
         // --- INICIO MEJORA: Sincronización Silenciosa ---
         // Verificamos si el archivo realmente ha cambiado antes de descargarlo entero y redibujar la UI.
@@ -6189,6 +6509,8 @@ async function cargarDesdeNube(esSilencioso = false) {
         return true;
     } catch (error) {
         throw error;
+    } finally {
+        window._descargaNubeEnCurso = false;
     }
 }
 // 3. LÓGICA DE CARGA LOCAL (Desde input file)

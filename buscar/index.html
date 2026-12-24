@@ -601,7 +601,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 20">v20</span>
+    <span id="version" aria-label="Versión 21">v21</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -788,6 +788,8 @@ let cuenta = null;                   // cuenta Microsoft conectada
 let etag = localStorage.getItem("agenda_etag") || null;
 let pendienteNube = localStorage.getItem("agenda_pendiente") === "1";
 let subiendo = false, otraVez = false, temporizadorSubida = null;
+let actualizandoSuave = false;      // v21: descarga suave en curso (volver a la rama Agenda en Todo)
+let actualizacionAlCerrar = false;  // v21: actualización suave aplazada hasta cerrar el formulario
 
 /* Acción de entrada ?accion=nuevo-evento (con o sin ?volver=todo/mini):
    se captura una sola vez al arrancar y se borra de la URL y del historial
@@ -1092,6 +1094,7 @@ function abrirEditor(id){
 function cerrarEditor(){
   $("velo").classList.remove("abierto"); $("hoja").classList.remove("abierta");
   editandoId = null;
+  quizasActualizarAlCerrar();   // v21: solo si Todo pidió actualizar con el formulario abierto
 }
 $("btn-nuevo").onclick = $("fab").onclick = () => vista === "tareas" ? abrirEditorTarea(null) : abrirEditor(null);
 
@@ -1115,6 +1118,7 @@ function abrirEditorTarea(id){
 function cerrarEditorTarea(){
   $("velo").classList.remove("abierto"); $("hoja-tarea").classList.remove("abierta");
   editandoTareaId = null;
+  quizasActualizarAlCerrar();   // v21: solo si Todo pidió actualizar con el formulario abierto
 }
 $("btn-cancelar-tarea").onclick = cerrarEditorTarea;
 $("btn-guardar-tarea").onclick = async () => {
@@ -1992,7 +1996,7 @@ function registrarError(e, fase){
 }
 async function sincronizar(){
   if (!cuenta) return false;
-  if (subiendo){ otraVez = true; return false; }
+  if (subiendo || actualizandoSuave){ otraVez = true; return false; }   // v21: nunca subir a la vez que la descarga suave
   subiendo = true;
   pintarEstado("sync", "Sincronizando con OneDrive…");
   try {
@@ -2020,6 +2024,81 @@ async function sincronizar(){
     if (otraVez){ otraVez = false; sincronizar(); }
   }
 }
+/* ---------------- v21 · Volver a la rama Agenda desde Todo ----------------
+   Todo (padre, mismo origen) avisa con postMessage al volver a mostrar
+   esta rama: se descarga lo último de OneDrive (aidanai-agenda.xlsx,
+   Eventos/Tareas) y se fusiona sin recargar, reutilizando la misma vía
+   del arranque (token silencioso, descargarNube, excelAEventos con el
+   lector tolerante, fusionar/fusionarTareas, guardarLocal, render).
+   Solo si es seguro, comprobado ANTES de descargar:
+   - con sesión Microsoft (cuenta) y sin formulario/modal abierto;
+   - sin cambios pendientes de subir (pendienteNube/otraVez): sin eso no
+     hay conflicto posible, porque no hay nada local sin sincronizar que
+     la nube pudiera pisar;
+   - sin guardado ni descarga ya en curso (subiendo, actualizandoSuave,
+     tokenEnCurso): el eTag pendiente es global y dos descargas a la vez
+     se lo pisarían.
+   Si hay un formulario abierto no se toca nada: se aplaza y se reintenta
+   al cerrarlo (quizasActualizarAlCerrar), volviendo a comprobar todo.
+   La fusión nunca vacía: una hoja ausente o vacía en la nube conserva lo
+   local (anti-vaciado), y un cambio hecho mientras se descarga gana por
+   su marca de tiempo más reciente. No sube nada: solo descarga. */
+function formularioAbierto(){
+  return $("hoja").classList.contains("abierta") ||
+         $("hoja-tarea").classList.contains("abierta") ||
+         $("velo").classList.contains("abierto");
+}
+function quizasActualizarAlCerrar(){
+  if (!actualizacionAlCerrar) return;
+  actualizacionAlCerrar = false;
+  // Pequeña espera: si el cierre era un guardado, da tiempo a que
+  // marcarPendiente() marque el pendiente y la guarda lo respete.
+  setTimeout(() => actualizarSuaveAgenda("cierre"), 400);
+}
+async function actualizarSuaveAgenda(motivo){
+  if (formularioAbierto()){
+    if (!actualizacionAlCerrar && motivo === "mensaje")
+      toast("Actualizaré la agenda al cerrar el formulario");
+    actualizacionAlCerrar = true;
+    return;
+  }
+  actualizacionAlCerrar = false;
+  if (!cuenta){ estadoBase(); return; }              // sin sesión: la línea de estado ya lo dice
+  if (actualizandoSuave || subiendo || tokenEnCurso) return;   // ya en curso: su estado ya se ve
+  if (pendienteNube || otraVez) return;              // cambios sin subir: no pisar; el estado ya avisa
+  if (!navigator.onLine){
+    pintarEstado("pend", "Sin conexión · sigues con tu copia");
+    return;
+  }
+  actualizandoSuave = true;
+  pintarEstado("sync", "Actualizando…");
+  try {
+    const tk = await token(false);                   // silencioso: nunca abre ventana de Microsoft
+    const buffer = await descargarNube(tk);
+    if (buffer){                                     // null = aún no existe el Excel: se conserva lo local
+      const datosNube = await excelAEventos(buffer); // lector tolerante; eTag solo tras parsear bien
+      eventos = fusionar(eventos, datosNube.eventos);
+      tareas = fusionarTareas(tareas, datosNube.tareas);
+      await guardarLocal(); render();
+    }
+    if (!pendienteNube) estadoBase();                // «Guardado en OneDrive ✓» solo si de verdad lo está
+  } catch(e){
+    etagPendiente = null;                            // un eTag sin parsear no debe guardarse luego
+    if (!navigator.onLine || /failed to fetch|network|load failed/i.test(String(e && e.message || e)))
+      pintarEstado("pend", "Sin conexión · sigues con tu copia");
+    else
+      pintarEstado("err", "No se pudo actualizar: " + registrarError(e, "actualizar-suave") + " · sigues con tu copia");
+  } finally {
+    actualizandoSuave = false;
+    if (otraVez){ otraVez = false; sincronizar(); }  // subida pedida durante la descarga: ahora sí
+  }
+}
+window.addEventListener("message", event => {
+  if (event.origin !== location.origin) return;      // solo el padre Todo, mismo origen
+  const datos = event.data;
+  if (!datos || datos.type !== "aidanai-volver-rama" || datos.rama !== "agenda") return;
+  actualizarSuaveAgenda("mensaje");
+});
 /* Ejecuta la acción de entrada una única vez: abre el mismo formulario de
    nuevo evento que el botón ＋ (abrirEditor(null), también si la vista
    guardada era Tareas). Se consume antes de abrir, así que no se repite;

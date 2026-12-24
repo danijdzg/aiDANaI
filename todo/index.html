@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v7) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v8) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1510,7 +1510,7 @@
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-label="Versión 7">Todo en uno · v7</div>
+    <div class="app-version" aria-label="Versión 8">Todo en uno · v8</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -2373,6 +2373,73 @@
             }
         };
 
+        // --- DATOS FRESCOS AL VOLVER (v8) ---
+        // Solo Cuentas y Agenda (mismo origen, dentro del visor): se anota
+        // cuándo cada una deja de verse (volver a la raíz, cambiar de rama
+        // u ocultar la app) y, al volver a mostrarla, si estuvo oculta más
+        // de 5 minutos se le avisa por postMessage para que refresque sus
+        // datos. Calculadora no lo necesita y Gym va en la misma ventana
+        // en otro dominio: a ninguno de los dos se le manda nada.
+        const RAMAS_FRESCAS = {
+            'item-cuentas-prueba': 'cuentas',
+            'item-buscar': 'agenda'
+        };
+        const UMBRAL_OCULTA_MS = 5 * 60 * 1000;
+        const ocultaDesde = {};      // id -> cuándo dejó de verse (o null)
+        let ramaVisibleId = null;    // rama fresca que se está viendo ahora
+        let appOculta = false;       // pagehide (salir/ocultar) sin pageshow aún
+
+        // Aviso de vuelta, una sola vez por vuelta: el apunte se borra al
+        // avisar (o al comprobar que no tocaba), así que ni los eventos
+        // repetidos ni seguir en la misma vuelta lo vuelven a mandar. Si
+        // la rama aún no ha cargado, el apunte se queda pendiente y el
+        // aviso sale en cuanto carga, si sigue a la vista.
+        const avisarVueltaSiToca = (id) => {
+            if (id !== ramaVisibleId) return;
+            const desde = ocultaDesde[id];
+            if (desde == null) return;
+            const ocultaMs = Date.now() - desde;
+            if (ocultaMs <= UMBRAL_OCULTA_MS) { ocultaDesde[id] = null; return; }
+            const entry = appFrames[id];
+            if (!entry || !entry.loaded || !entry.frame.contentWindow) return;
+            ocultaDesde[id] = null;
+            try {
+                entry.frame.contentWindow.postMessage(
+                    { type: 'aidanai-volver-rama', rama: RAMAS_FRESCAS[id], ocultaMs },
+                    window.location.origin
+                );
+            } catch (_) { /* sin aviso: la rama sigue como estaba */ }
+        };
+
+        // Qué rama fresca se ve ahora mismo, según visor y app a la vista.
+        // Solo cuentan los cambios: la que deja de verse anota la hora (los
+        // eventos siguientes con la raíz a la vista no la pisan) y la que
+        // vuelve a verse recibe el aviso si estuvo oculta más de 5 minutos.
+        const sincronizarRamaVisible = () => {
+            const visibleId = (!document.hidden && !appOculta && state.viewerOpen &&
+                RAMAS_FRESCAS[currentAppId]) ? currentAppId : null;
+            if (visibleId === ramaVisibleId) return;
+            if (ramaVisibleId) ocultaDesde[ramaVisibleId] = Date.now();
+            ramaVisibleId = visibleId;
+            if (visibleId) avisarVueltaSiToca(visibleId);
+        };
+
+        // Ocultar la app (o salir a Gym y volver de la memoria del móvil)
+        // también cuenta como dejar de ver la rama, y volver a la app con
+        // el visor abierto cuenta como vuelta a esa rama.
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) appOculta = false;
+            sincronizarRamaVisible();
+        });
+        window.addEventListener('pagehide', () => {
+            appOculta = true;
+            sincronizarRamaVisible();
+        });
+        window.addEventListener('pageshow', () => {
+            appOculta = false;
+            sincronizarRamaVisible();
+        });
+
         const createFrame = (item, accion) => {
             const frame = document.createElement('iframe');
             frame.className = 'app-frame';
@@ -2383,10 +2450,14 @@
             frame.setAttribute('allow', 'clipboard-write; fullscreen; publickey-credentials-get');
             frame.allowFullscreen = true;
             const entry = { frame, loaded: false, accion: accion || null };
+            // Rama recién creada: carga fresca, sin aviso de vuelta pendiente
+            ocultaDesde[item.id] = null;
             frame.addEventListener('load', () => {
                 entry.loaded = true;
                 // Si cargó tarde tras el aviso de fallo, el aviso se retira solo
                 if (currentAppId === item.id) hideAppError();
+                // Aviso de vuelta que esperaba a que la rama cargara (v8)
+                if (appFrames[item.id] === entry) avisarVueltaSiToca(item.id);
             });
             frame.src = urlRama(item, accion);
             elements.appFrames.appendChild(frame);
@@ -2402,6 +2473,9 @@
                 appFrames[key].frame.classList.toggle('app-frame--active', key === id);
             });
             currentAppId = id;
+            // Cambiar de rama: la anterior deja de verse y esta se ve (v8).
+            // Si el visor aún no está abierto, el aviso espera a showViewer.
+            sincronizarRamaVisible();
         };
 
         const pushViewerHistory = () => {
@@ -2444,6 +2518,8 @@
                 stopLoop();
                 stopQuoteTimer();
             }
+            // La rama del visor pasa a verse: aviso si tocaba (v8)
+            sincronizarRamaVisible();
         };
 
         // Solo la parte visual del cierre; el historial lo gestiona quien llama
@@ -2452,6 +2528,8 @@
             state.viewerLoading = false;
             const wasOpen = state.viewerOpen;
             state.viewerOpen = false;
+            // Volver a la raíz: la rama deja de verse y anota la hora (v8)
+            sincronizarRamaVisible();
             elements.appViewer.classList.remove('app-viewer--active');
             elements.appViewer.setAttribute('aria-hidden', 'true');
             elements.appBubble.classList.remove('app-bubble--active');
@@ -2651,6 +2729,10 @@
             if (!entry) return;
             entry.frame.remove();
             delete appFrames[id];
+            // Rama descartada (recarga, reintento, otra pestaña): fuera su
+            // apunte de oculta, para no avisar a la copia recién cargada (v8)
+            ocultaDesde[id] = null;
+            if (ramaVisibleId === id) ramaVisibleId = null;
             const item = document.getElementById(id);
             if (item) {
                 item.classList.remove('orbit-item--running');
