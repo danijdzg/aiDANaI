@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v28 · 24-12-2026';
+    window.APP_VERSION = 'v29 · 24-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -1701,7 +1701,7 @@ DN
 </button>
 </div>
 <div class="h-group h-center" style="display: flex; align-items: center; gap: 8px;">
-<button type="button" id="pastilla-guardado" onclick="if(window.abrirPantallaSync)window.abrirPantallaSync()" title="Estado de guardado — toca para ver sincronización" aria-label="Estado de guardado, ver sincronización" style="font-size:12px;font-weight:800;color:#39FF14;white-space:nowrap;cursor:pointer;min-width:74px;min-height:36px;padding:4px 8px;overflow:visible;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:999px;flex-shrink:0;">Pendiente</button><div id="semaforo-dot" style="width: 12px; height: 12px; border-radius: 50%; background-color: #FF2E4D; box-shadow: 0 0 8px #FF2E4D; transition: all 0.3s ease; flex-shrink: 0;"></div>
+<button type="button" id="pastilla-guardado" onclick="if(window.abrirPantallaSync)window.abrirPantallaSync()" title="Estado de guardado — toca para ver sincronización" aria-label="Estado de guardado, ver sincronización" style="font-size:12px;font-weight:800;color:#FFD60A;white-space:nowrap;cursor:pointer;min-width:74px;min-height:36px;padding:4px 8px;overflow:visible;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:999px;flex-shrink:0;">Pendiente</button><div id="semaforo-dot" style="width: 12px; height: 12px; border-radius: 50%; background-color: #FF2E4D; box-shadow: 0 0 8px #FF2E4D; transition: all 0.3s ease; flex-shrink: 0;"></div>
 <button class="btn-mini-head tool-yellow" id="mode-local" onclick="cambiarModo('local')">
 <span class="material-icons">folder</span>
 </button>
@@ -2578,7 +2578,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v28 · 24-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v29 · 24-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -4915,9 +4915,8 @@ window.CopiaLocal = (() => {
         _aplicarEstado(estado);
         if (SS) SS.actualizarJournalDesdeEstado();
         window._abiertoSinConexion = true;
-        window._syncEstado = { tipo: 'local', hora: new Date(registro.fecha).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) };
-        if (window.AppState) window.AppState.actualizarSemaforo(
-            SS && SS.hayPendientes() ? 'amarillo' : 'verde');
+        window._syncEstado = { tipo: 'copia', hora: new Date(registro.fecha).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) };
+        if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
         return registro;
     }
     // Intento de apertura local cuando OneDrive no responde.
@@ -4929,8 +4928,8 @@ window.CopiaLocal = (() => {
                 const cuando = new Date(registro.fecha).toLocaleString('es-ES',
                     { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
                 if (typeof notify === 'function') notify(
-                    '📱 Sin conexión: trabajando con la copia cifrada del móvil (' + cuando +
-                    '). Puedes apuntar gastos; se sincronizarán al volver internet.', 'warning');
+                    '📱 No se pudo conectar con OneDrive: trabajando con la copia cifrada del móvil (' + cuando +
+                    '). Puedes apuntar gastos; se sincronizarán al volver la conexión con OneDrive.', 'warning');
                 return true;
             }
         } catch (e) {
@@ -5017,8 +5016,9 @@ window.CopiaLocal = (() => {
         _aplicarEstado(estado);
         if (SS) SS.actualizarJournalDesdeEstado();
         window._journalConflictos = 0;
-        if (window.AppState) window.AppState.actualizarSemaforo(
-            SS && SS.hayPendientes() ? 'amarillo' : 'verde');
+        window._abiertoSinConexion = true;
+        window._syncEstado = { tipo: 'copia', hora: new Date(registro.fecha).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) };
+        if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
         await guardarAhora('restaurada');
         if (typeof notify === 'function') notify(
             '⏪ Copia restaurada en el móvil. OneDrive aún no se ha tocado: ' +
@@ -5085,7 +5085,6 @@ window.CopiaLocal = (() => {
     if (typeof window.addEventListener === 'function') {
         window.addEventListener('online', () => {
             if (window._abiertoSinConexion && typeof iniciarSistema === 'function') {
-                window._abiertoSinConexion = false;
                 iniciarSistema().catch(() => {});
             }
         });
@@ -5412,9 +5411,10 @@ actualizarSemaforo: function(color) {
     let texto, titulo, col;
     if (color === 'cargando' || color === 'naranja' || this.isSaving) { texto = 'Guardando…'; titulo = 'Guardando…'; col = '#FF9F1C'; }
     else if (conflictos > 0) { texto = '⚠ Conflicto'; titulo = conflictos + ' cambio(s) en conflicto con OneDrive — toca para resolverlos'; col = '#FF2E4D'; }
+    else if (window._abiertoSinConexion || est.tipo === 'copia') { texto = '📱 copia' + (est.hora ? ' ' + est.hora : ''); titulo = 'Trabajando con la copia del móvil' + (est.hora ? ' de las ' + est.hora : '') + ' — aún sin confirmar en OneDrive' + (pend ? ' y con cambios pendientes' : '') + ' — toca para ver sincronización'; col = '#FFD60A'; }
+    else if (est.tipo === 'local' && est.hora) { texto = '💾 local ' + est.hora; titulo = 'Guardado en archivo local · ' + est.hora + ' (no en OneDrive)'; col = '#FFD60A'; }
     else if (pend || !navigator.onLine || color === 'rojo' || color === 'error' || color === 'amarillo' || color === 'warning') { texto = 'Pendiente'; titulo = 'Cambios pendientes de guardar en OneDrive — toca para verlos'; col = '#FFD60A'; }
     else if (est.tipo === 'onedrive' && est.hora) { texto = '✓ ' + est.hora; titulo = 'Guardado en OneDrive · ' + est.hora; col = '#39FF14'; }
-    else if (est.tipo === 'local' && est.hora) { texto = '💾 ' + est.hora; titulo = 'Guardado en archivo local · ' + est.hora + ' (no en OneDrive)'; col = '#39FF14'; }
     else if (est.tipo === 'descargado' && est.hora) { texto = '✓ ' + est.hora; titulo = 'Actualizado desde OneDrive · ' + est.hora + ' (sin cambios por guardar)'; col = '#39FF14'; }
     else { texto = '—'; titulo = 'Sin guardar todavía en esta sesión — toca para ver sincronización'; col = '#AAAAAA'; }
     const pastilla = document.getElementById('pastilla-guardado');
@@ -6631,7 +6631,13 @@ if (aplicadas && !_silencioso && typeof notify === 'function') {
 if (!_silencioso) {
     window.UIEvents.emitir('datos:actualizados');
     if (window.AppState) {
-        window._syncEstado = { tipo: 'descargado', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) }; // v21
+        if (_origen === 'nube') {
+            window._abiertoSinConexion = false;
+            window._syncEstado = { tipo: 'descargado', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) };
+        } else {
+            window._abiertoSinConexion = true;
+            window._syncEstado = { tipo: 'local', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) };
+        }
         window.AppState.actualizarSemaforo(window.AppState.hayPendientes() ? 'amarillo' : 'verde');
     }
     if (typeof window.detenerAnimacionCargaNumeros === 'function') {
@@ -8640,6 +8646,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
             }
             limpiarTumbasConfirmadas();
+            window._abiertoSinConexion = false;
             window._syncEstado = { tipo: 'onedrive', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) }; // v21: solo tras subida confirmada
             if (window.AppState) window.AppState.actualizarSemaforo(
                 window.SyncSeguro && window.SyncSeguro.hayPendientes() ? 'amarillo' : 'verde');
@@ -8660,8 +8667,9 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
             }
             limpiarTumbasConfirmadas();
-            window._syncEstado = { tipo: 'local', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) }; // v21: local, no OneDrive
-            if (window.AppState) window.AppState.actualizarSemaforo('verde');
+            window._abiertoSinConexion = true;
+            window._syncEstado = { tipo: 'local', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) };
+            if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
         }
 
         // DATA_ENCRIPTADA ya no se escribe: era una caché que nunca
@@ -11017,7 +11025,8 @@ if (typeof oneDrive !== 'undefined') {
 // que llegue mientras tanto la espere en silencio en vez de
 // chocar con la puerta SIN_BASE_NUBE y mostrar el aviso molesto.
 window._arranqueNubePromise = (async () => {
-const token = await oneDrive.getToken().catch(() => null);
+let token = await oneDrive.getToken().catch(() => null);
+if (!token && navigator.onLine) { await new Promise(r => setTimeout(r, 2500)); token = await oneDrive.getToken().catch(() => null); }
 if (token) {
 if (typeof iniciarSistema === 'function') await iniciarSistema();
 } else if (!(window.CopiaLocal && await window.CopiaLocal.intentarAperturaLocal())) {
@@ -13815,6 +13824,7 @@ window.abrirPantallaSync = function(){
   const otra=journalDeOtraProcedencia(j);
   const est=window._syncEstado||{};
   const estadoTxt = est.tipo==='onedrive' ? 'Guardado en OneDrive · '+est.hora
+    : est.tipo==='copia' ? 'Trabajando con la copia del móvil · '+est.hora+' (aún sin confirmar en OneDrive)'
     : est.tipo==='local' ? 'Guardado en archivo local · '+est.hora+' (no en OneDrive)'
     : est.tipo==='descargado' ? 'Datos descargados de OneDrive · '+est.hora
     : 'Todavía no se ha guardado en esta sesión';
