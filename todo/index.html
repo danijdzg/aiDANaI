@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v6) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v7) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1510,7 +1510,7 @@
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-label="Versión 6">Todo en uno · v6</div>
+    <div class="app-version" aria-label="Versión 7">Todo en uno · v7</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -2357,7 +2357,23 @@
             }
         };
 
-        const createFrame = (item) => {
+        // Dirección de una rama: siempre volver=todo y, si el atajo de la
+        // pantalla de inicio pidió una acción (v7), también accion=...
+        // Sin acción se quita cualquier accion= anterior para no repetirla
+        // al recargar a mano o al abrir la rama desde la cruz.
+        const urlRama = (item, accion) => {
+            try {
+                const url = new URL(item.href, window.location.href);
+                url.searchParams.set('volver', 'todo');
+                if (accion) url.searchParams.set('accion', accion);
+                else url.searchParams.delete('accion');
+                return url.href;
+            } catch (_) {
+                return item.href;
+            }
+        };
+
+        const createFrame = (item, accion) => {
             const frame = document.createElement('iframe');
             frame.className = 'app-frame';
             frame.title = CONFIG.ITEM_NAMES[item.id] || item.id;
@@ -2366,13 +2382,13 @@
             // cámara, micrófono, ubicación ni leer el portapapeles.
             frame.setAttribute('allow', 'clipboard-write; fullscreen; publickey-credentials-get');
             frame.allowFullscreen = true;
-            const entry = { frame, loaded: false };
+            const entry = { frame, loaded: false, accion: accion || null };
             frame.addEventListener('load', () => {
                 entry.loaded = true;
                 // Si cargó tarde tras el aviso de fallo, el aviso se retira solo
                 if (currentAppId === item.id) hideAppError();
             });
-            frame.src = item.href;
+            frame.src = urlRama(item, accion);
             elements.appFrames.appendChild(frame);
             appFrames[item.id] = entry;
             item.classList.add('orbit-item--running');   // puntito verde: rama abierta dentro
@@ -2519,12 +2535,13 @@
             }
         };
 
-        const openEmbedded = (item, label) => {
+        const openEmbedded = (item, label, accion) => {
             const id = item.id;
-            const existing = appFrames[id];
+            let existing = appFrames[id];
 
-            // App ya abierta en segundo plano: vuelve al instante, tal y como la dejaste
-            if (existing && existing.loaded) {
+            // App ya abierta en segundo plano y sin acción pedida: vuelve
+            // al instante, tal y como la dejaste (cruz y «Seguir en…»).
+            if (existing && existing.loaded && !accion) {
                 recordarUltimaRama(id);
                 state.openToken++;
                 state.viewerLoading = false;
@@ -2535,30 +2552,63 @@
                 return true;
             }
 
-            if (!confirmOffline(label)) return false;
+            if (existing && existing.loaded && accion) {
+                // Atajo con acción y la rama ya abierta dentro: la acción
+                // viaja en la dirección, así que hay que recargarla. Avisar
+                // antes por si hay cambios sin guardar (y de paso si no hay
+                // conexión); si no acepta, se le muestra tal y como estaba.
+                const avisos = [label + ' ya está abierta dentro de Todo en uno. ' +
+                    'Para llevarte a la acción pedida hay que recargarla y ' +
+                    'podrías perder cambios sin guardar.'];
+                if (navigator.onLine === false) {
+                    avisos.push('Además parece que no hay conexión y ' + label +
+                        ' puede no cargar.');
+                }
+                if (!window.confirm(avisos.join('\n\n') +
+                        '\n\n¿Recargarla igualmente?')) {
+                    recordarUltimaRama(id);
+                    state.openToken++;
+                    state.viewerLoading = false;
+                    activateFrame(id);
+                    pushViewerHistory();
+                    showViewer();
+                    hideNavOverlay();
+                    return true;
+                }
+                discardFrame(id);
+                existing = null;
+            } else if (!confirmOffline(label)) {
+                return false;
+            }
             recordarUltimaRama(id);
 
             const token = ++state.openToken;
             pushViewerHistory();            // al empezar la apertura, no al terminar
             state.viewerLoading = true;
             showNavOverlay(item, label);
-            const entry = existing || createFrame(item);
+            // Rama aún cargando y llega una acción: se reinicia con la
+            // dirección nueva (todavía no hay nada que perder dentro).
+            if (existing && accion) {
+                discardFrame(id);
+                existing = null;
+            }
+            const entry = existing || createFrame(item, accion);
             activateFrame(id);
             revealWhenReady(entry, token, label);
             return true;
         };
 
-        const openInTab = (item, label) => {
+        const openInTab = (item, label, accion) => {
             if (!confirmOffline(label)) return;
             recordarUltimaRama(item.id);
             showNavOverlay(item, label);
-            const win = window.open(item.href, '_blank');
+            const win = window.open(urlRama(item, accion), '_blank');
             if (win) {
                 try { win.opener = null; } catch (_) { /* ignorar */ }
                 setTimeout(hideNavOverlay, 700);
             } else {
                 // El navegador bloqueó la ventana: abrimos en esta misma pestaña
-                window.location.href = item.href;
+                window.location.href = urlRama(item, accion);
             }
         };
 
@@ -2566,7 +2616,7 @@
         // regresa con el botón «‹ Todo» de la app o con el gesto atrás.
         // Si hay ramas abiertas dentro, avisar antes: al salir se cierran y
         // se pueden perder cambios sin guardar. Solo se sale si acepta.
-        const openSameWindow = (item, label) => {
+        const openSameWindow = (item, label, accion) => {
             const abiertas = Object.keys(appFrames)
                 .map(id => CONFIG.ITEM_NAMES[id] || id);
             const avisos = [];
@@ -2584,7 +2634,8 @@
             }
             recordarUltimaRama(item.id);
             showNavOverlay(item, label);
-            window.location.href = item.href;
+            // Gym: misma ventana, con volver=todo y accion=entrenar si vino del atajo
+            window.location.href = urlRama(item, accion);
         };
 
         // Las ramas incrustadas piden volver con su botón «‹ Todo»
@@ -2615,6 +2666,7 @@
             const item = id ? document.getElementById(id) : null;
             if (!item || !appFrames[id]) return;
             discardFrame(id);
+            // Recarga a mano: sin accion=, para no reabrir el formulario del atajo
             if (!openEmbedded(item, nombre)) showAppError(nombre);
         };
 
@@ -2653,9 +2705,11 @@
             const item = id ? document.getElementById(id) : null;
             if (!item) { closeViewer(); return; }
             const nombre = CONFIG.ITEM_NAMES[id] || 'la aplicación';
+            // Reintentar tras un fallo sí conserva la acción del atajo
+            const accion = appFrames[id] ? appFrames[id].accion : null;
             hideAppError();
             discardFrame(id);
-            if (!openEmbedded(item, nombre)) showAppError(nombre);
+            if (!openEmbedded(item, nombre, accion)) showAppError(nombre);
         });
         elements.appErrorBack.addEventListener('click', () => closeViewer());
 
@@ -2857,14 +2911,15 @@
         // --- NAVEGACIÓN: el menú NO se cierra al abrir una app ---
         // Una sola vía para abrir una rama: cruz, pastilla «Seguir en…»
         // y atajos de la pantalla de inicio hacen exactamente lo mismo
-        // (volver=todo, avisos de Gym/doble sesión y sin conexión).
-        const abrirRama = (item) => {
+        // (volver=todo, avisos de Gym/doble sesión y sin conexión). Solo
+        // los atajos traen accion (v7) y se pasa tal cual a la rama.
+        const abrirRama = (item, accion) => {
             const label = CONFIG.ITEM_NAMES[item.id] || 'Abriendo';
             vibrate(CONFIG.NAV_VIBRATION);
             const modo = resolveMode(item);
-            if (modo === 'iframe') openEmbedded(item, label);
-            else if (modo === 'same') openSameWindow(item, label);
-            else openInTab(item, label);
+            if (modo === 'iframe') openEmbedded(item, label, accion);
+            else if (modo === 'same') openSameWindow(item, label, accion);
+            else openInTab(item, label, accion);
         };
         elements.orbitItems.forEach(item => {
             item.addEventListener('click', (e) => {
@@ -2944,13 +2999,18 @@
                 .catch(err => console.log('SW error:', err));
         }
 
-        // --- ATAJOS DE LA PANTALLA DE INICIO (v5) ---
-        // Mantener pulsado el icono de Todo ofrece Cuentas, Agenda, Gym y
-        // Calculadora (manifest shortcuts -> ./?app=...). Al arrancar con
-        // ?app= o #..., se abre esa rama directamente, igual que tocándola
-        // en la cruz: volver=todo, avisos y sin conexión incluidos. La URL
+        // --- ATAJOS DE LA PANTALLA DE INICIO (v5, acciones en v7) ---
+        // Mantener pulsado el icono de Todo ofrece 4 atajos (manifest
+        // shortcuts): «Nuevo gasto» (?app=cuentas&accion=nuevo-gasto),
+        // «Nuevo evento» (?app=agenda&accion=nuevo-evento), «Entrenar»
+        // (?app=gym&accion=entrenar) y «Calculadora» (?app=calculadora).
+        // Al arrancar con ?app=...&accion=... (o #cuentas/nuevo-gasto, o
+        // #app=cuentas&accion=nuevo-gasto) se abre esa rama directamente,
+        // igual que tocándola en la cruz pero pasándole accion=... junto
+        // a volver=todo: Cuentas/Agenda/Calculadora en el visor y Gym en
+        // la misma ventana, con sus avisos y el de sin conexión. La URL
         // se limpia para que al volver quede la raíz normal y recargar no
-        // reabra la rama.
+        // reabra la rama ni repita la acción.
         (() => {
             const ATAJOS = {
                 cuentas: 'item-cuentas-prueba',
@@ -2958,16 +3018,41 @@
                 gym: 'item-gym',
                 calculadora: 'item-DaniCalc'
             };
+            // Única acción válida por rama; Calculadora no lleva ninguna.
+            // Una accion distinta o inventada se ignora y la rama se abre
+            // normal, sin pasarle nada raro en la dirección.
+            const ACCIONES = {
+                cuentas: 'nuevo-gasto',
+                agenda: 'nuevo-evento',
+                gym: 'entrenar'
+            };
             let app = null;
+            let accion = null;
             try {
-                app = new URLSearchParams(location.search).get('app') ||
-                      (location.hash || '').replace(/^#\/?/, '');
-            } catch (_) { app = null; }
-            const id = ATAJOS[(app || '').toLowerCase()];
+                const params = new URLSearchParams(location.search);
+                app = params.get('app');
+                accion = params.get('accion');
+                if (!app && location.hash) {
+                    const hash = location.hash.replace(/^#\/?/, '');
+                    if (hash.includes('=')) {
+                        const hashParams = new URLSearchParams(hash);
+                        app = hashParams.get('app');
+                        accion = accion || hashParams.get('accion');
+                    } else {
+                        const partes = hash.split('/');
+                        app = partes[0];
+                        accion = accion || partes[1] || null;
+                    }
+                }
+            } catch (_) { app = null; accion = null; }
+            const clave = (app || '').toLowerCase();
+            const id = ATAJOS[clave];
             if (!id) return;
+            accion = (accion && accion.toLowerCase() === ACCIONES[clave])
+                ? ACCIONES[clave] : null;
             try { history.replaceState(null, '', location.pathname); } catch (_) {}
             const item = document.getElementById(id);
-            if (item) abrirRama(item);
+            if (item) abrirRama(item, accion);
         })();
     });
     </script>

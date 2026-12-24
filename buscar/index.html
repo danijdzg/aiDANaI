@@ -601,7 +601,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 19">v19</span>
+    <span id="version" aria-label="Versión 20">v20</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -788,6 +788,25 @@ let cuenta = null;                   // cuenta Microsoft conectada
 let etag = localStorage.getItem("agenda_etag") || null;
 let pendienteNube = localStorage.getItem("agenda_pendiente") === "1";
 let subiendo = false, otraVez = false, temporizadorSubida = null;
+
+/* Acción de entrada ?accion=nuevo-evento (con o sin ?volver=todo/mini):
+   se captura una sola vez al arrancar y se borra de la URL y del historial
+   en el acto (conservando volver y cualquier otro parámetro), para que
+   recargar o volver atrás no la reabra en bucle. Queda pendiente solo en
+   memoria hasta que haya sesión Microsoft: si ya la hay se ejecuta tras
+   cargar en el arranque, y si no, tras conectar (ver ejecutarAccionPendiente).
+   Abrir el formulario no guarda nada por sí solo. */
+let accionPendienteNuevoEvento = false;
+try {
+  const paramsEntrada = new URLSearchParams(location.search);
+  if (paramsEntrada.getAll("accion").includes("nuevo-evento")){
+    accionPendienteNuevoEvento = true;
+    paramsEntrada.delete("accion");
+    const restoEntrada = paramsEntrada.toString();
+    history.replaceState(history.state, "",
+      location.pathname + (restoEntrada ? "?" + restoEntrada : "") + location.hash);
+  }
+} catch(e){}
 
 /* ---------------- IndexedDB (datos locales + pendientes) ---------------- */
 const idb = {
@@ -2001,6 +2020,18 @@ async function sincronizar(){
     if (otraVez){ otraVez = false; sincronizar(); }
   }
 }
+/* Ejecuta la acción de entrada una única vez: abre el mismo formulario de
+   nuevo evento que el botón ＋ (abrirEditor(null), también si la vista
+   guardada era Tareas). Se consume antes de abrir, así que no se repite;
+   si ya hay un formulario abierto (evento o tarea) no lo duplica ni pisa
+   lo que se esté escribiendo: simplemente se da por cumplida. */
+function ejecutarAccionPendiente(){
+  if (!accionPendienteNuevoEvento) return;
+  accionPendienteNuevoEvento = false;
+  if ($("hoja").classList.contains("abierta") ||
+      $("hoja-tarea").classList.contains("abierta")) return;
+  abrirEditor(null);
+}
 async function conectarYSincronizar(){
   pintarEstado("sync", "Conectando con Microsoft…");
   try {
@@ -2016,6 +2047,7 @@ async function conectarYSincronizar(){
     const ok = await sincronizar();
     toast(ok ? "Agenda conectada con OneDrive ☁️"
              : "Conectada, pero no se pudo guardar en OneDrive: " + (ultimoErrorSync || "error desconocido"));
+    ejecutarAccionPendiente();   // ya hay sesión: seguir a la acción de entrada, una sola vez
   } catch(e){
     console.warn(e);
     const detalle = registrarError(e, "conectar");
@@ -2023,7 +2055,11 @@ async function conectarYSincronizar(){
     toast("No se pudo conectar con Microsoft: " + detalle);
   }
 }
-$("btn-nube").onclick = () => { cuenta ? sincronizar() : conectarYSincronizar(); };
+$("btn-nube").onclick = async () => {
+  if (!cuenta){ conectarYSincronizar(); return; }
+  await sincronizar();
+  ejecutarAccionPendiente();   // por si conectar falló tras crear la sesión y la acción seguía pendiente
+};
 $("btn-salir").onclick = async () => {
   try {
     const app = await asegurarMsal();
@@ -2044,7 +2080,7 @@ document.addEventListener("visibilitychange", () => {
   if (!["todos","Dani","Norma","Ambos"].includes(filtroUsuario)) filtroUsuario = "todos";
   render(); estadoBase(); comprobarAvisos();
   if ("serviceWorker" in navigator){
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});   // alcance: solo buscar/
   }
   // Si ya había sesión Microsoft, recuperar en silencio y sincronizar
   try {
@@ -2066,6 +2102,9 @@ document.addEventListener("visibilitychange", () => {
     if (cuenta) pintarEstado("err", "Error al sincronizar: " + registrarError(e, "arranque") + " · se reintentará");
     else estadoBase();
   }
+  // Con sesión ya recuperada, abrir el nuevo evento pedido en la URL.
+  // Sin sesión queda pendiente hasta que conecte con Microsoft (☁️).
+  if (cuenta) ejecutarAccionPendiente();
 })();
 </script>
 

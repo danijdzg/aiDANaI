@@ -23,7 +23,83 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v33 · 24-12-2026';
+    window.APP_VERSION = 'v34 · 24-12-2026';
+    // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
+    // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
+    // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
+    // instante (replaceState, conservando volver=todo/mini, el resto de
+    // parámetros y el hash), antes de que la app empuje su estado de
+    // historial: recargar o volver atrás no reabre el formulario. No se
+    // guarda en sessionStorage a propósito, para que una recarga no la
+    // repita. La acción se ejecuta una sola vez cuando los datos ya han
+    // cargado (window._v34AccionTrasCarga, llamado al final de
+    // procesarLibroLeido): ese es el punto común tras entrar con
+    // PIN/huella con sesión de Microsoft, y también tras conectar con
+    // Microsoft a mano si no había sesión (iniciarCargaNube →
+    // cargarDesdeNube → procesarLibroLeido). Solo abre el mismo
+    // formulario que el botón + (accionFab('pagos')); no guarda nada.
+    window._v34AccionTrasCarga = (function() {
+        var pendiente = false;
+        var intentos = 0;
+        var temporizador = null;
+        try {
+            var params = new URLSearchParams(window.location.search);
+            if (params.getAll('accion').indexOf('nuevo-gasto') !== -1) {
+                pendiente = true;
+                params.delete('accion');
+                var resto = params.toString();
+                try {
+                    window.history.replaceState(window.history.state, '',
+                        window.location.pathname + (resto ? '?' + resto : '') + window.location.hash);
+                } catch (e) { /* file:// u otro contexto sin replaceState: la acción sigue pendiente una vez */ }
+            }
+        } catch (e) { pendiente = false; }
+        function visible(el) {
+            if (!el) return false;
+            try {
+                var cs = window.getComputedStyle(el);
+                return cs.display !== 'none' && cs.visibility !== 'hidden';
+            } catch (e) { return false; }
+        }
+        function intentar() {
+            temporizador = null;
+            if (!pendiente) return;
+            // Aún en la pantalla de PIN/huella: no consumir la acción;
+            // la carga posterior al desbloqueo volverá a llamar aquí.
+            if (!window._appDesbloqueada || visible(document.getElementById('auth-overlay'))) return;
+            var manual = document.getElementById('modal-manual');
+            if (!manual) return; // plantilla de la app aún sin inyectar
+            // Ya está abierto (lo abrió Dani mientras cargaba): objetivo
+            // cumplido; no reabrir ni limpiar lo que esté escribiendo.
+            if (manual.classList.contains('active')) { pendiente = false; return; }
+            var otros = ['modal-confirmacion', 'modal-cartera-pos', 'modal-extracto',
+                'modal-desglose-cuentas', 'spotlight-modal', 'calc-modal', 'modal-sync-v21'];
+            var bloqueado = visible(manual) || otros.some(function(id) {
+                return visible(document.getElementById(id));
+            });
+            if (bloqueado) {
+                // Otro modal abierto (o el formulario cerrándose):
+                // esperar un poco sin duplicar; si no se libera en
+                // ~14 s, se abandona la acción en vez de abrir el
+                // formulario mucho después por sorpresa.
+                if (++intentos <= 20) temporizador = setTimeout(intentar, 700);
+                else pendiente = false;
+                return;
+            }
+            pendiente = false; // una sola vez, antes de abrir
+            try {
+                if (typeof window.accionFab === 'function') window.accionFab('pagos');
+            } catch (e) {
+                if (window.AppLog) window.AppLog.warn('v34AccionNuevoGasto', e);
+            }
+        }
+        return function() {
+            if (!pendiente || temporizador) return;
+            // Pequeña espera para que quien cargó termine de pintar
+            // (cambiarModo/avisos) antes de abrir el formulario.
+            temporizador = setTimeout(intentar, 60);
+        };
+    })();
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -2578,7 +2654,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v33 · 24-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v34 · 24-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -6667,6 +6743,10 @@ if (!_silencioso) {
 }
 // v23: foto cifrada en el móvil + copia diaria automática.
 if (window.CopiaLocal) window.CopiaLocal.programarGuardado('carga');
+// v34: acción de entrada (?accion=nuevo-gasto) una sola vez, ya con
+// los datos cargados y pintados. La relectura silenciosa de un
+// conflicto al guardar no cuenta como carga de entrada.
+if (!_silencioso && typeof window._v34AccionTrasCarga === 'function') window._v34AccionTrasCarga();
 return { ok: true, informe, aplicadas };
 };
 // ==========================================

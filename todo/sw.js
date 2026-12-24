@@ -1,6 +1,9 @@
-const CACHE_NAME = 'aidanai-todo-v6';
+const CACHE_NAME = 'aidanai-todo-v7';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+// v7: atajos de pulsación larga con acción (Nuevo gasto, Nuevo evento,
+// Entrenar, Calculadora); la raíz los sirve desde esta caché ignorando
+// ?app=...&accion=... y abre la rama con volver=todo y accion=...
 // v6: la versión nueva espera en la memoria guardada y la raíz avisa con
 // la pastilla «Versión nueva lista…»; solo se activa al tocarla
 // (mensaje SKIP_WAITING) o al cerrar la app del todo.
