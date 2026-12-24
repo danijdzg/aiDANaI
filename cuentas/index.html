@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v31 · 24-12-2026';
+    window.APP_VERSION = 'v32 · 24-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -2578,7 +2578,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v30 · 24-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v32 · 24-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -5845,6 +5845,10 @@ async function iniciarSistema() {
 
         await procesarLibroLeido(wb, { origen: 'nube', baseMeta: oneDrive._ultimaDescarga });
         window._ultimoErrorNube = null;
+        window._arranqueDesdeCopia = false;
+        // La nube ya confirmó: un guardado posterior no debe esperar
+        // a esta misma sincronización (evita esperarse a sí mismo).
+        window._sincronizandoArranque = false;
         // ÉXITO: Activamos modo nube
         cambiarModo('cloud');
         // Pendientes del journal reaplicados: subirlos ahora que hay base.
@@ -5860,6 +5864,13 @@ async function iniciarSistema() {
         }
         // v23: sin conexión (o OneDrive caído) se abre con la copia
         // cifrada del móvil y se sincroniza al volver internet.
+        if (window._arranqueDesdeCopia && !(error && error.code === 'ESQUEMA_MAYOR')) {
+            // Ya se está viendo la copia (quizá con cambios nuevos):
+            // no reaplicarla encima. Se avisa y se sigue con ella.
+            if(barra) barra.innerText = "📱 Copia del móvil";
+            if (typeof notify === 'function') notify("📱 No se pudo conectar con OneDrive: sigues con la copia del móvil. Toca el botón ☁️ de arriba para conectar.", "warning");
+            return;
+        }
         if (!(error && error.code === 'ESQUEMA_MAYOR') && window.CopiaLocal &&
             await window.CopiaLocal.intentarAperturaLocal()) {
             if(barra) barra.innerText = "📱 Copia del móvil";
@@ -6692,7 +6703,7 @@ if (filtros.cuenta && m.cuenta !== filtros.cuenta) return false;
 if (filtros.concepto && m.concepto !== filtros.concepto) return false;
 if (filtros.beneficiario && m.beneficiario !== filtros.beneficiario) return false;
 if (textoBusq) {
-const textoFila = ((m.concepto||'') + ' ' + (m.descripcion||m.detalle||'') + ' ' + (m.beneficiario||'')).toLowerCase();
+const textoFila = ((m.concepto||'') + ' ' + (m.descripcion||m.detalle||'') + ' ' + (m.beneficiario||'') + ' ' + (m.cuenta||'')).toLowerCase();
 // --- NUEVO: Buscador Inteligente (Diario) ---
 const palabras = textoBusq.split(' ').filter(p => p.trim() !== '');
 const coincideTodo = palabras.every(pal => textoFila.includes(pal));
@@ -7619,13 +7630,10 @@ if (movPrevio && (movPrevio.tipo === 'traspaso' || (movPrevio.concepto && movPre
         return;
     }
 }
-// 1. Confirmación de seguridad
-const confirmado = await window.pedirConfirmacion(
-        '¿Eliminar movimiento?',
-        'Esta acción no se puede deshacer. El movimiento se borrará de la nube.',
-        '🗑️'
-    );
-    if (!confirmado) return;
+// 1. Sin confirmación: se borra y queda la barra «Deshacer» 10 s.
+//    El borrado va al journal como siempre; deshacer restaura los
+//    registros con su mismo id y quita sus tumbas, así que ni la
+//    fusión ni una subida ya hecha lo vuelven a borrar.
 // Bloqueo visual del botón borrar si existe
 const btnBorrar = document.getElementById('btn-borrar-modal');
 if(btnBorrar) {
@@ -7635,6 +7643,7 @@ btnBorrar.disabled = true;
 try {
 // 2. Filtrar: Nos quedamos con todos EXCEPTO el que tiene ese ID
 const longitudAntes = window.datos.length;
+window._datosAntesBorrado = window.datos.slice();
 // Si es traspaso, eliminamos ambas patas (origen y destino) y registramos tombstones
 const movABorrar = window.datos.find(m => String(m.id) === String(id));
 const idsABorrar = [String(id)];
@@ -7646,8 +7655,15 @@ if (movABorrar && (movABorrar.tipo === 'traspaso' || (movABorrar.concepto && mov
 } else {
     window.datos = window.datos.filter(m => String(m.id) !== String(id));
 }
+const _registrosBorrados = (window._datosAntesBorrado || []).filter(m => idsABorrar.includes(String(m.id)))
+    .map(m => JSON.parse(JSON.stringify(m, (k, v) => v instanceof Date ? v.toISOString() : v)));
 if (typeof window._registrarBorradosLocales === 'function') {
     window._registrarBorradosLocales(idsABorrar);
+}
+const _tumbasBorrado = {};
+if (typeof window._obtenerBorradosLocales === 'function') {
+    const _mapaTumbas = window._obtenerBorradosLocales();
+    idsABorrar.forEach(idB => { if (_mapaTumbas[idB]) _tumbasBorrado[idB] = _mapaTumbas[idB]; });
 }
 // v22: si el gasto estaba en la cola de guardado, sacarlo de la cola
 // para que el drenaje no lo resucite.
@@ -7668,7 +7684,11 @@ actualizarDashboard();
 }
 // 5. Cerrar modal y avisar
 cerrarModal();
-notify(_okBorrado ? "🗑️ Movimiento eliminado" : "⚠️ Borrado pendiente de sincronizar", _okBorrado ? "success" : "warning");
+if (typeof window._mostrarDeshacerBorrado === 'function' && _registrosBorrados.length) {
+    window._mostrarDeshacerBorrado(_registrosBorrados, _tumbasBorrado);
+} else {
+    notify(_okBorrado ? "🗑️ Movimiento eliminado" : "⚠️ Borrado pendiente de sincronizar", _okBorrado ? "success" : "warning");
+}
 if(typeof vibrar === 'function') vibrar('error');
 } else {
 notify("❌ No encuentro el movimiento para borrar", "warning");
@@ -8342,8 +8362,15 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
     // en curso no se espera nada y la puerta sigue intacta: nunca se
     // sube a ciegas sin base válida.
     if (window.modoNube && window._arranqueNubePromise &&
-        !(window.SyncSeguro && window.SyncSeguro.base() &&
-          window.SyncSeguro.base().origen === 'nube')) {
+        (window._sincronizandoArranque ||
+         !(window.SyncSeguro && window.SyncSeguro.base() &&
+           window.SyncSeguro.base().origen === 'nube'))) {
+        // Cambio hecho mientras la nube sincroniza detrás de la
+        // copia: primero al journal (diff contra la base de la
+        // copia), así la descarga lo reaplica y no se pierde.
+        if (window.SyncSeguro && Array.isArray(window.datos) && window.datos.length) {
+            try { window.SyncSeguro.actualizarJournalDesdeEstado(); } catch (e) { /* el guardado decide abajo */ }
+        }
         try { await window._arranqueNubePromise; } catch (e) { /* el guardado decide abajo */ }
     }
     const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
@@ -11031,18 +11058,39 @@ const hasToken = typeof oneDrive !== 'undefined' && oneDrive.msalInstance && one
 if (esWeb || pideNube || hasToken) {
 if (typeof cambiarModo === 'function') cambiarModo('cloud');
 if (typeof oneDrive !== 'undefined') {
+// Arranque instantáneo: primero se muestra la copia cifrada del
+// móvil (pastilla amarilla «📱 copia hora», sin decir que está en
+// la nube) y OneDrive sincroniza detrás. Al confirmar la nube,
+// procesarLibroLeido pasa la pastilla a verde «✓ hora». Si la
+// nube falla, se sigue con la copia y NO se reaplica encima, para
+// no pisar cambios hechos mientras sincronizaba.
+window._arranqueDesdeCopia = false;
+if (window.CopiaLocal) {
+    try {
+        const _regCopia = await window.CopiaLocal.abrirSinConexion();
+        if (_regCopia) {
+            window._arranqueDesdeCopia = true;
+            if (typeof window.detenerAnimacionCargaNumeros === 'function') window.detenerAnimacionCargaNumeros();
+        }
+    } catch (eCopia) { if (window.AppLog) AppLog.warn('arranqueCopia', eCopia); }
+}
 // v27: la descarga inicial queda registrada para que un guardado
 // que llegue mientras tanto la espere en silencio en vez de
 // chocar con la puerta SIN_BASE_NUBE y mostrar el aviso molesto.
+window._sincronizandoArranque = true;
 window._arranqueNubePromise = (async () => {
+try {
 let token = await oneDrive.getToken(false, { soloSilencioso: true }).catch(() => null);
 if (token) {
 if (typeof iniciarSistema === 'function') await iniciarSistema();
+} else if (window._arranqueDesdeCopia) {
+if (typeof notify === 'function') notify("📱 Sesión de OneDrive caducada: sigues con la copia del móvil. Toca el botón ☁️ de arriba para conectar.", "warning");
 } else if (!(window.CopiaLocal && await window.CopiaLocal.intentarAperturaLocal())) {
 if (typeof mostrarEstado === 'function') notify("⚠️ Nube pausada. Pulsa el botón para conectar.", "warning");
 }
+} finally { window._sincronizandoArranque = false; }
 })();
-await window._arranqueNubePromise;
+// Sin await: la app ya se ve con la copia; la nube llega detrás.
 }
 } else {
             if (typeof cambiarModo === 'function') cambiarModo('local');
@@ -11236,7 +11284,8 @@ window.buscarSpotlight = function(texto) {
     if (!resultadosDiv) return;
 
     // Guard clause: búsqueda vacía o demasiado corta → limpiar y salir.
-    if (!texto || texto.length < 2) {
+    // Un importe de una cifra («5») sí busca.
+    if (!texto || (texto.trim().length < 2 && !/^\d$/.test(texto.trim()))) {
         resultadosDiv.innerHTML = '';
         return;
     }
@@ -11245,23 +11294,12 @@ window.buscarSpotlight = function(texto) {
     const miToken = ++window._spotlightToken;
 
     try {
-        const busqueda = texto.toLowerCase();
-        let listaBusqueda = window.datos || [];
-        if (typeof pasaFiltroPropietario === 'function') {
-            listaBusqueda = listaBusqueda.filter(m => pasaFiltroPropietario(m));
-        }
-
-        // 1. Búsqueda multi-palabra (AND lógico): todas las palabras deben
-        //    aparecer en cualquier orden en concepto/descripcion/beneficiario.
-        const palabrasBusqueda = busqueda.split(' ').filter(p => p.trim() !== '');
-        const encontrados = listaBusqueda.filter(m => {
-            const textoFila = (
-                (m.concepto || '') + ' ' +
-                (m.descripcion || m.detalle || '') + ' ' +
-                (m.beneficiario || '')
-            ).toLowerCase();
-            return palabrasBusqueda.every(palabra => textoFila.includes(palabra));
-        });
+        // Historial completo: sin filtro de propietario ni de fechas.
+        // Concepto, descripción, beneficiario, cuenta, fecha e importe
+        // exacto (con coma o punto), sin importar acentos.
+        const encontrados = (typeof window._buscarMovimientos === 'function')
+            ? window._buscarMovimientos(window.datos || [], texto)
+            : (window.datos || []);
 
         // Guard clause: sin resultados → mensaje y salir.
         if (encontrados.length === 0) {
@@ -11301,14 +11339,16 @@ window.buscarSpotlight = function(texto) {
             '<span style="color: var(--c-success); text-shadow: 0 0 10px rgba(57, 255, 20, 0.3);">+' + formatea(totalIngresos) + '</span>' +
             '<span style="color: var(--c-danger); text-shadow: 0 0 10px rgba(255, 46, 77, 0.3);">' + formatea(totalGastos) + '</span>' +
             '</div>' +
-            '<div style="font-size: 11px; color: #888; margin-top: 8px;">' + encontrados.length + ' movimientos encontrados</div>' +
+            '<div style="font-size: 11px; color: #888; margin-top: 8px;">' + encontrados.length + ' movimientos encontrados' +
+            (encontrados.length > 100 ? ' · mostrando los 100 más recientes, afina la búsqueda para ver el resto' : '') + '</div>' +
             '</div>' +
             '<div style="display:flex; flex-direction:column; gap:5px;">'
         );
 
         // 5. Filas: idéntico HTML al método anterior, sólo cambia el método
         //    de acumulación.
-        for (let i = 0; i < encontrados.length; i++) {
+        const _limiteFilas = Math.min(encontrados.length, 100);
+        for (let i = 0; i < _limiteFilas; i++) {
             const m = encontrados[i];
 
             const esTraspaso = m.tipo === 'traspaso' || (m.concepto && String(m.concepto).toUpperCase().includes('TRASPASO'));
@@ -11335,7 +11375,7 @@ window.buscarSpotlight = function(texto) {
             }
 
             const f = new Date(m.ts || m.fecha);
-            const fechaFormateada = isNaN(f.getTime()) ? '?' : f.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' }).toUpperCase();
+            const fechaFormateada = isNaN(f.getTime()) ? '?' : f.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
             const cuentaLimpia = (m.cuenta || '').replace('D-', '').replace('N-', '');
 
             const descStr = m.descripcion || m.detalle || '';
@@ -11762,7 +11802,7 @@ window.detenerAnimacionCargaNumeros = function() {
 <button class="spotlight-close" onclick="cerrarSpotlight()"><span class="material-icons">close</span></button>
 <div class="spotlight-input-container">
 <span class="material-icons spotlight-icon">search</span>
-<input type="text" id="spotlight-input" class="spotlight-input" placeholder="Buscar movimientos, importes..." style="padding-right: 45px;" oninput="buscarSpotlight(this.value)">
+<input type="text" id="spotlight-input" class="spotlight-input" placeholder="Buscar concepto, cuenta o importe..." style="padding-right: 45px;" oninput="buscarSpotlight(this.value)">
 <span class="material-icons btn-clear-input" style="font-size:24px; right:15px;" onclick="document.getElementById('spotlight-input').value=''; buscarSpotlight(''); document.getElementById('spotlight-input').focus();">cancel</span>
 </div>
 <div id="spotlight-results"></div>
@@ -14020,5 +14060,90 @@ window.variacionPeriodoCartera=function(diasAtras){
   });
 })();
 </script>
+
+<!-- aiDANaI · Deshacer borrado + buscador historial completo -->
+<style>
+#barra-deshacer{position:fixed;left:50%;transform:translate(-50%,16px);bottom:calc(148px + env(safe-area-inset-bottom));z-index:2147483001;
+ display:none;align-items:center;gap:12px;width:min(92vw,420px);box-sizing:border-box;padding:12px 14px;border-radius:16px;
+ background:rgba(10,10,12,.94);color:#fff;border:1.5px solid #FFD60A;box-shadow:0 8px 28px rgba(0,0,0,.65);
+ font:600 14px Inter,system-ui,sans-serif;opacity:0;transition:opacity .2s,transform .2s}
+#barra-deshacer.visible{display:flex;opacity:1;transform:translate(-50%,0)}
+#barra-deshacer .bd-texto{flex:1;min-width:0;line-height:1.3}
+#barra-deshacer button{flex-shrink:0;min-height:44px;padding:10px 16px;border-radius:999px;border:none;cursor:pointer;
+ background:#39FF14;color:#000;font:800 14px Inter,system-ui,sans-serif}
+#barra-deshacer button:active{transform:scale(.96)}
+</style>
+<div id="barra-deshacer" role="status" aria-live="polite"><span class="bd-texto"></span><button type="button">Deshacer</button></div>
+<script>
+(function(){
+'use strict';
+/* ---------- Buscador: concepto, cuenta, beneficiario, fecha e importe ---------- */
+function _norm(t){return String(t==null?'':t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');}
+function _importeToken(tok){
+  var t=String(tok).replace(/€/g,'').trim();
+  if(!/^[-+]?\d+([.,]\d{1,2})?$/.test(t)) return null;
+  var n=parseFloat(t.replace(',','.'));
+  return isFinite(n)?n:null;
+}
+window._buscarMovimientos=function(lista,texto){
+  var tokens=_norm(texto).split(/\s+/).filter(Boolean);
+  if(!tokens.length) return [];
+  return (lista||[]).filter(function(m){
+    var f=new Date(m.ts||m.fecha);
+    var fechaTxt=isNaN(f.getTime())?'':(f.getDate()+'/'+(f.getMonth()+1)+'/'+f.getFullYear()+' '+
+      f.toLocaleDateString('es-ES',{month:'long',year:'numeric'}));
+    var imp=Number(m.importe)||0;
+    var hay=_norm([m.concepto,m.descripcion||m.detalle,m.beneficiario,m.cuenta,m.tipo,fechaTxt,
+      Math.abs(imp).toFixed(2).replace('.',','),Math.abs(imp).toFixed(2)].join(' '));
+    return tokens.every(function(tok){
+      var n=_importeToken(tok);
+      if(n!==null){
+        /* Con decimales: importe exacto al céntimo, con o sin signo
+           («12,50» encuentra -12,50). Sin decimales: parte entera
+           del importe («42» encuentra 42,50) o día/año de la fecha.
+           Nunca como trozo de otro número («5» no encuentra 1500). */
+        if(/[.,]/.test(tok)) return Math.abs(Math.abs(imp)-Math.abs(n))<0.005;
+        if(Math.trunc(Math.abs(imp))===Math.abs(n)) return true;
+        if(!isNaN(f.getTime())&&(f.getDate()===n||f.getFullYear()===n)) return true;
+        return false;
+      }
+      return hay.indexOf(tok)!==-1;
+    });
+  });
+};
+/* ---------- Deshacer al borrar un movimiento (o las 2 patas) ---------- */
+var _timer=null;
+function _barra(){return document.getElementById('barra-deshacer');}
+function _ocultar(){var b=_barra();if(b)b.classList.remove('visible');if(_timer){clearTimeout(_timer);_timer=null;}}
+window._mostrarDeshacerBorrado=function(registros,tumbas){
+  window._ultimoBorrado={registros:registros||[],tumbas:tumbas||{},cuando:Date.now()};
+  var b=_barra();if(!b)return;
+  var n=window._ultimoBorrado.registros.length;
+  b.querySelector('.bd-texto').textContent=n>1?'🗑️ Traspaso eliminado':'🗑️ Movimiento eliminado';
+  b.classList.add('visible');
+  if(_timer)clearTimeout(_timer);
+  _timer=setTimeout(function(){_ocultar();window._ultimoBorrado=null;},10000);
+};
+async function _deshacer(){
+  var u=window._ultimoBorrado;if(!u||!u.registros.length){_ocultar();return;}
+  window._ultimoBorrado=null;_ocultar();
+  if(!Array.isArray(window.datos))window.datos=[];
+  var presentes=new Set(window.datos.map(function(m){return String(m.id);}));
+  u.registros.forEach(function(r){if(!presentes.has(String(r.id)))window.datos.push(r);});
+  /* Quitar solo las tumbas de este borrado: si no, la fusión volvería a borrarlo */
+  if(typeof window._limpiarBorradosLocales==='function')window._limpiarBorradosLocales(u.tumbas);
+  if(window.SyncSeguro)window.SyncSeguro.actualizarJournalDesdeEstado();
+  if(typeof recalcularSaldosGlobal==='function')recalcularSaldosGlobal();
+  if(window.UIEvents)window.UIEvents.emitir('datos:actualizados');
+  var ok=true;
+  if(typeof window.guardarUniversal==='function')ok=await window.guardarUniversal();
+  if(typeof notify==='function')notify(ok?'↩️ Movimiento restaurado':'↩️ Restaurado en el móvil, pendiente de sincronizar',ok?'success':'warning');
+}
+document.addEventListener('DOMContentLoaded',function(){
+  var b=_barra();if(b)b.querySelector('button').addEventListener('click',function(){_deshacer().catch(function(e){if(typeof notify==='function')notify('❌ No se pudo deshacer: '+e.message,'error');});});
+});
+})();
+</script>
+
 </body>
 </html>
