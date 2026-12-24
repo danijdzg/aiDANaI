@@ -1,0 +1,16 @@
+const CACHE_NAME = 'aidanai-todo-v2';
+const CACHE_PREFIX = 'aidanai-todo-';
+const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(urlsToCache))); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.map(k => (k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME) ? caches.delete(k) : null))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || !e.request.url.startsWith('http')) return;
+  const url = new URL(e.request.url);
+  // Solo la raíz Todo en uno va a caché; las 4 apps y los datos frescos, a la red
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(new URL('./', self.location.href).pathname)) return;
+  if (url.href.includes('api.open-meteo.com') || url.href.includes('api.coingecko.com')) return;
+  e.respondWith(caches.open(CACHE_NAME).then(cache => cache.match(e.request).then(cached => {
+    const fetched = fetch(e.request).then(r => { if (r && r.status === 200 && r.type !== 'opaque') cache.put(e.request, r.clone()); return r; }).catch(() => cached);
+    return cached || fetched;
+  })));
+});
