@@ -1,7 +1,11 @@
-const CACHE_NAME = 'aidanai-todo-v5';
+const CACHE_NAME = 'aidanai-todo-v6';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(urlsToCache))); });
+// v6: la versión nueva espera en la memoria guardada y la raíz avisa con
+// la pastilla «Versión nueva lista…»; solo se activa al tocarla
+// (mensaje SKIP_WAITING) o al cerrar la app del todo.
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(urlsToCache))); });
+self.addEventListener('message', e => { if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.map(k => (k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME) ? caches.delete(k) : null))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith('http')) return;

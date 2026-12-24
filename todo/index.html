@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v5) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v6) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1468,12 +1468,49 @@
         /* BTC/ZEC con antigüedad: si no caben en una fila, bajan sin montarse */
         .crypto-row{ flex-wrap:wrap; }
         .crypto-pill{ max-width:96vw; }
+
+        /* ══ TODO EN UNO v6 · SEGUIR DONDE LO DEJASTE + AVISO DE VERSIÓN ══
+           Pastillas en el hueco entre los widgets (tiempo/precios) y la
+           Agenda de la cruz: no tapan reloj, widgets, cruz ni cita.
+           Con una rama abierta (visor) se ocultan tras el visor. */
+        .root-pills{
+            position:absolute; left:50%; transform:translateX(-50%);
+            top:calc(var(--menu-cy) - var(--orbit-ry) - var(--item-size)/2 - 90px);
+            z-index:1003; display:flex; flex-direction:column; align-items:center; gap:6px;
+            width:max-content; max-width:94%;
+            pointer-events:none;
+        }
+        body.viewer-open .root-pills{ display:none; }
+        .root-pill{
+            pointer-events:auto; cursor:pointer; font:inherit;
+            min-height:38px; padding:8px 18px; border-radius:999px;
+            background:rgba(0,0,0,.88); color:#fff;
+            border:1.5px solid rgba(255,255,255,.55);
+            box-shadow:0 8px 20px rgba(0,0,0,.7);
+            font-size:.9rem; font-weight:700; letter-spacing:.2px;
+            white-space:nowrap; max-width:94vw;
+            -webkit-tap-highlight-color:transparent; touch-action:manipulation;
+        }
+        .root-pill:active{ filter:brightness(1.35); }
+        .root-pill:focus-visible{ outline:3px solid #fff; outline-offset:3px; }
+        .root-pill[hidden]{ display:none; }
+        #resume-pill{ border-color:#39ff14; }
+        #update-pill{ border-color:#ffd60a; }
+        /* Puntito de rama ya abierta dentro: más visible, con borde blanco */
+        .orbit-item--running::after{
+            width:11px; height:11px; right:6px; bottom:6px;
+            background:#39ff14;
+            box-shadow:0 0 0 2px #fff, 0 0 10px #39ff14;
+        }
+        @media (max-height:820px){
+            .root-pill{ min-height:34px; padding:6px 14px; font-size:.82rem; }
+        }
     </style>
 </head>
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-label="Versión 5">Todo en uno · v5</div>
+    <div class="app-version" aria-label="Versión 6">Todo en uno · v6</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -1522,6 +1559,12 @@
     </div>
 
     <div id="fab-hint" class="fab-hint" role="status" aria-live="polite">Toca para abrir</div>
+
+    <!-- v6: seguir donde lo dejaste + aviso de versión nueva -->
+    <div id="root-pills" class="root-pills">
+        <button type="button" id="update-pill" class="root-pill" hidden>⬆ Versión nueva lista, toca para actualizar</button>
+        <button type="button" id="resume-pill" class="root-pill" hidden></button>
+    </div>
 
     <div id="menu-container" class="menu-container" role="navigation" aria-label="Menú principal">
         <div class="orbit-ring" aria-hidden="true"></div>
@@ -1634,6 +1677,7 @@
             MENU_VIBRATION: 10,
             FRAME_TIMEOUT_MS: 8000,   // si la rama no carga en 8 s, aviso con Reintentar/Volver
             BUBBLE_STORAGE_KEY: 'aidanai_todo_bubble_pos_v1',
+            LAST_APP_STORAGE_KEY: 'aidanai_todo_ultima_rama_v1',
             // Cómo se abren las apps:
             //  'auto'   -> las que están en el mismo dominio que el menú se abren dentro del menú (en segundo plano al volver);
             //              las de otro dominio (Vercel) se abren en una pestaña/ventana nueva, para no perder sus datos guardados.
@@ -1738,9 +1782,8 @@
         ];
 
         // --- SERVICE WORKER ---
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('sw.js').catch(err => console.log('SW error:', err));
-        }
+        // El registro va al final (v6): el aviso de versión nueva necesita
+        // saber si hay ramas abiertas antes de actualizar.
 
         // --- MARCO POCO F7 (v23): en ordenador la app vive en una pantalla de 412×915 ---
         const phoneScreen = document.getElementById('phone-screen');
@@ -1791,7 +1834,9 @@
             appErrorTitle:   document.getElementById('app-error-title'),
             appErrorText:    document.getElementById('app-error-text'),
             appErrorRetry:   document.getElementById('app-error-retry'),
-            appErrorBack:    document.getElementById('app-error-back')
+            appErrorBack:    document.getElementById('app-error-back'),
+            resumePill:      document.getElementById('resume-pill'),
+            updatePill:      document.getElementById('update-pill')
         };
 
             // Explosión de partículas de colores al tocar el botón central.
@@ -2274,6 +2319,32 @@
         const appFrames = {};        // id -> { frame, loaded }
         let currentAppId = null;
 
+        // --- SEGUIR DONDE LO DEJASTE (v6) ---
+        // Solo se guarda el nombre de la última rama usada, en el móvil.
+        let lastAppId = null;
+        try {
+            const guardada = localStorage.getItem(CONFIG.LAST_APP_STORAGE_KEY);
+            if (guardada && CONFIG.ITEM_NAMES[guardada]) lastAppId = guardada;
+        } catch (_) { /* sin almacenamiento: sin pastilla */ }
+        const actualizarPastillaSeguir = () => {
+            const pill = elements.resumePill;
+            if (!pill) return;
+            // Sin última rama, o con esa rama abierta en el visor: no se muestra
+            if (!lastAppId || (state.viewerOpen && currentAppId === lastAppId)) {
+                pill.hidden = true;
+                return;
+            }
+            pill.textContent = 'Seguir en ' + CONFIG.ITEM_NAMES[lastAppId] + ' ›';
+            pill.setAttribute('aria-label', 'Seguir en ' + CONFIG.ITEM_NAMES[lastAppId]);
+            pill.hidden = false;
+        };
+        const recordarUltimaRama = (id) => {
+            if (!CONFIG.ITEM_NAMES[id]) return;
+            lastAppId = id;
+            try { localStorage.setItem(CONFIG.LAST_APP_STORAGE_KEY, id); } catch (_) {}
+            actualizarPastillaSeguir();
+        };
+
         const resolveMode = (item) => {
             if (item.id === 'item-gym') return 'same'; // rama en la misma ventana: volver = botón ‹ Todo o atrás
             if (CONFIG.OPEN_IN_NEW_TAB.includes(item.id)) return 'tab';
@@ -2304,7 +2375,8 @@
             frame.src = item.href;
             elements.appFrames.appendChild(frame);
             appFrames[item.id] = entry;
-            item.classList.add('orbit-item--running');
+            item.classList.add('orbit-item--running');   // puntito verde: rama abierta dentro
+            item.setAttribute('aria-label', 'Abrir ' + (CONFIG.ITEM_NAMES[item.id] || item.id) + ' (ya abierta dentro)');
             return entry;
         };
 
@@ -2370,6 +2442,7 @@
             document.body.classList.remove('viewer-open');
             hideAppError();
             hideNavOverlay();
+            actualizarPastillaSeguir();
             if (wasOpen) { startLoop(); startQuoteTimer(); }
         };
 
@@ -2452,6 +2525,7 @@
 
             // App ya abierta en segundo plano: vuelve al instante, tal y como la dejaste
             if (existing && existing.loaded) {
+                recordarUltimaRama(id);
                 state.openToken++;
                 state.viewerLoading = false;
                 activateFrame(id);
@@ -2462,6 +2536,7 @@
             }
 
             if (!confirmOffline(label)) return false;
+            recordarUltimaRama(id);
 
             const token = ++state.openToken;
             pushViewerHistory();            // al empezar la apertura, no al terminar
@@ -2475,6 +2550,7 @@
 
         const openInTab = (item, label) => {
             if (!confirmOffline(label)) return;
+            recordarUltimaRama(item.id);
             showNavOverlay(item, label);
             const win = window.open(item.href, '_blank');
             if (win) {
@@ -2506,6 +2582,7 @@
                 !window.confirm(avisos.join('\n\n') + '\n\n¿Salir a ' + label + ' igualmente?')) {
                 return;
             }
+            recordarUltimaRama(item.id);
             showNavOverlay(item, label);
             window.location.href = item.href;
         };
@@ -2524,7 +2601,10 @@
             entry.frame.remove();
             delete appFrames[id];
             const item = document.getElementById(id);
-            if (item) item.classList.remove('orbit-item--running');
+            if (item) {
+                item.classList.remove('orbit-item--running');
+                item.setAttribute('aria-label', 'Abrir ' + (CONFIG.ITEM_NAMES[id] || id));
+            }
             if (currentAppId === id) currentAppId = null;
         };
 
@@ -2775,18 +2855,94 @@
         })();
 
         // --- NAVEGACIÓN: el menú NO se cierra al abrir una app ---
+        // Una sola vía para abrir una rama: cruz, pastilla «Seguir en…»
+        // y atajos de la pantalla de inicio hacen exactamente lo mismo
+        // (volver=todo, avisos de Gym/doble sesión y sin conexión).
+        const abrirRama = (item) => {
+            const label = CONFIG.ITEM_NAMES[item.id] || 'Abriendo';
+            vibrate(CONFIG.NAV_VIBRATION);
+            const modo = resolveMode(item);
+            if (modo === 'iframe') openEmbedded(item, label);
+            else if (modo === 'same') openSameWindow(item, label);
+            else openInTab(item, label);
+        };
         elements.orbitItems.forEach(item => {
             item.addEventListener('click', (e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey) return;   // deja actuar al navegador
                 e.preventDefault();
-                const label = CONFIG.ITEM_NAMES[item.id] || 'Abriendo';
-                vibrate(CONFIG.NAV_VIBRATION);
-                const modo = resolveMode(item);
-                if (modo === 'iframe') openEmbedded(item, label);
-                else if (modo === 'same') openSameWindow(item, label);
-                else openInTab(item, label);
+                abrirRama(item);
             });
         });
+
+        // Pastilla «Seguir en…» (v6): un toque abre la última rama usada
+        if (elements.resumePill) {
+            elements.resumePill.addEventListener('click', () => {
+                const item = lastAppId ? document.getElementById(lastAppId) : null;
+                if (item) abrirRama(item);
+            });
+        }
+        actualizarPastillaSeguir();
+
+        // --- SERVICE WORKER + AVISO DE VERSIÓN NUEVA (v6) ---
+        // Cuando una versión nueva queda lista en la memoria guardada
+        // (esperando), sale la pastilla «Versión nueva lista…». Solo al
+        // tocarla se activa y se recarga; si hay ramas abiertas dentro,
+        // se avisa antes porque al actualizar se cierran.
+        if ('serviceWorker' in navigator) {
+            let registroSW = null;
+            let actualizando = false;
+            const mostrarAvisoVersion = () => {
+                if (elements.updatePill && navigator.serviceWorker.controller) {
+                    elements.updatePill.hidden = false;
+                }
+            };
+            const vigilarInstalacion = (worker) => {
+                if (!worker) return;
+                worker.addEventListener('statechange', () => {
+                    if (worker.state === 'installed') mostrarAvisoVersion();
+                });
+            };
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (actualizando) window.location.reload();
+            });
+            if (elements.updatePill) {
+                elements.updatePill.addEventListener('click', () => {
+                    const abiertas = Object.keys(appFrames)
+                        .map(id => CONFIG.ITEM_NAMES[id] || id);
+                    if (abiertas.length && !window.confirm(
+                        'Al actualizar Todo en uno se cerrarán ' + abiertas.join(', ') +
+                        ' abiertas dentro y podrías perder cambios sin guardar.' +
+                        '\n\n¿Actualizar igualmente?')) {
+                        return;
+                    }
+                    actualizando = true;
+                    elements.updatePill.textContent = 'Actualizando…';
+                    elements.updatePill.disabled = true;
+                    const esperando = registroSW && registroSW.waiting;
+                    if (esperando) {
+                        esperando.postMessage({ type: 'SKIP_WAITING' });
+                        // Red de seguridad: si no llega el cambio de control, recargar
+                        setTimeout(() => window.location.reload(), 3000);
+                    } else {
+                        window.location.reload();
+                    }
+                });
+            }
+            navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+                .then((reg) => {
+                    registroSW = reg;
+                    if (reg.waiting) mostrarAvisoVersion();
+                    vigilarInstalacion(reg.installing);
+                    reg.addEventListener('updatefound', () => vigilarInstalacion(reg.installing));
+                    const buscarVersion = () => { try { reg.update(); } catch (_) {} };
+                    document.addEventListener('visibilitychange', () => {
+                        if (!document.hidden) buscarVersion();
+                    });
+                    window.addEventListener('online', buscarVersion);
+                    setInterval(buscarVersion, 60 * 60 * 1000);
+                })
+                .catch(err => console.log('SW error:', err));
+        }
 
         // --- ATAJOS DE LA PANTALLA DE INICIO (v5) ---
         // Mantener pulsado el icono de Todo ofrece Cuentas, Agenda, Gym y
@@ -2811,12 +2967,7 @@
             if (!id) return;
             try { history.replaceState(null, '', location.pathname); } catch (_) {}
             const item = document.getElementById(id);
-            if (!item) return;
-            const label = CONFIG.ITEM_NAMES[item.id] || 'Abriendo';
-            const modo = resolveMode(item);
-            if (modo === 'iframe') openEmbedded(item, label);
-            else if (modo === 'same') openSameWindow(item, label);
-            else openInTab(item, label);
+            if (item) abrirRama(item);
         })();
     });
     </script>
