@@ -1,6 +1,10 @@
-const CACHE_NAME = 'aidanai-todo-v9';
+const CACHE_NAME = 'aidanai-todo-v10';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+// v10: manifest solo «any» para que Android añada margen y no recorte
+// el lema del icono (PNG maskable con zona segura listo en local,
+// pendiente de subir por la web de GitHub), huella
+// activable dentro de Todo y marco legible en ventana baja/horizontal.
 // v9: resumen de hoy de Agenda bajo el reloj en la raíz
 // (localStorage aidanai-resumen-hoy + postMessage de Agenda v22).
 // v8: al volver a Cuentas/Agenda tras más de 5 min sin verse, la raíz les
