@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v8) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v9) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1505,12 +1505,73 @@
         @media (max-height:820px){
             .root-pill{ min-height:34px; padding:6px 14px; font-size:.82rem; }
         }
+
+        /* ══ TODO EN UNO v9 · RESUMEN DE HOY BAJO EL RELOJ ══
+           Línea tocable de Agenda (próximo evento + tareas pendientes)
+           como tercera fila del bloque superior, tras tiempo y precios.
+           Medidas a 412×915: reloj ~11-149 (con línea de fiesta) ·
+           tiempo 153-185 · BTC/ZEC 190-218 · resumen 223-255 en un
+           renglón (223-269 si el texto parte en dos) · pastillas
+           Seguir/versión 276-354 · Agenda icono 366-420, cartel
+           427-461 · logo 485-601 · Calculadora icono 666-720, cartel
+           727-761 · cita desde ~773. Sin solapes ni en el peor caso.
+           Para que quepa: el bloque superior sube al hueco que había
+           bajo el reloj, la cruz baja 12 px (forma y colores sólidos
+           intactos) y las pastillas pasan de 38 a 36 px de alto. */
+        :root{ --menu-cy:calc(58dvh + 12px); }
+        .top-widgets{ top:calc(var(--clock-top) + 137px); gap:5px; }
+        .top-widgets .widget-pill{ padding:4px 11px; }
+        /* BTC y ZEC siempre en una fila, aunque lleven antigüedad */
+        .crypto-row{ flex-wrap:nowrap; max-width:98vw; }
+        .crypto-pill{ min-width:0; overflow:hidden; }
+        /* Tiempo siempre en una línea: si no cabe, se corta con … en
+           vez de partir en dos y empujar precios y resumen */
+        #weather-widget{
+            white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+            max-width:min(96vw,388px);
+        }
+        /* Resumen de hoy: pastilla discreta con el verde de Agenda;
+           sin datos de hoy, borde y texto tenues. Si el texto es
+           largo (título o antigüedad) parte en dos renglones
+           centrados en vez de cortarse. */
+        #resumen-hoy{
+            pointer-events:auto; cursor:pointer; font:inherit;
+            min-height:32px; min-width:0; max-width:min(96vw,388px);
+            padding:5px 14px; border-radius:24px; text-align:center;
+            background:rgba(0,0,0,.88); color:#ffffff;
+            border:1.5px solid #00a651;
+            box-shadow:0 8px 20px rgba(0,0,0,.7), 0 0 14px rgba(0,166,81,.35);
+            font-size:.85rem; font-weight:600; line-height:1.25; letter-spacing:.1px;
+            white-space:normal; overflow-wrap:break-word; text-wrap:balance;
+            -webkit-tap-highlight-color:transparent; touch-action:manipulation;
+        }
+        #resumen-hoy:active{ filter:brightness(1.35); }
+        #resumen-hoy:focus-visible{ outline:3px solid #fff; outline-offset:3px; }
+        #resumen-hoy.resumen-hoy--sin-datos{
+            color:rgba(255,255,255,.72);
+            border-color:rgba(255,255,255,.35);
+            box-shadow:0 8px 20px rgba(0,0,0,.7);
+        }
+        body.viewer-open #resumen-hoy{ animation-play-state:paused !important; }
+        .root-pill{ min-height:36px; padding:7px 18px; }
+        /* Pantallas más bajas: como antes, todo encoge en proporción */
+        @media (max-height:820px){
+            :root{ --menu-cy:56dvh; }
+            .top-widgets{ top:calc(var(--clock-top) + 124px); gap:5px; }
+            #resumen-hoy{ min-height:30px; padding:4px 12px; font-size:.8rem; }
+            .root-pill{ min-height:34px; padding:6px 14px; font-size:.82rem; }
+        }
+        /* Marco POCO F7 en ordenador: mismas medidas fijas 412×915 */
+        @media (min-width:501px){
+            .phone-screen{ --menu-cy:543px; }
+            .phone-screen .top-widgets{ top:153px; width:403.8px; }
+        }
     </style>
 </head>
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-label="Versión 8">Todo en uno · v8</div>
+    <div class="app-version" aria-label="Versión 9">Todo en uno · v9</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -1550,6 +1611,8 @@
                 <div id="crypto-btc" class="widget-pill crypto-pill" role="status" aria-label="Precio de Bitcoin"></div>
                 <div id="crypto-zec" class="widget-pill crypto-pill" role="status" aria-label="Precio de Zcash"></div>
             </div>
+            <!-- v9: resumen de hoy de Agenda; tocarlo abre Agenda igual que la cruz -->
+            <button type="button" id="resumen-hoy" class="resumen-hoy--sin-datos" aria-label="Abrir Agenda para ver tu día">📅 Abre Agenda para ver tu día</button>
         </div>
         <div id="quote-container" class="quote-container quote-container--bottom quote-container--loading">
             <p id="quote-text" class="quote__text">&nbsp;</p>
@@ -1836,7 +1899,8 @@
             appErrorRetry:   document.getElementById('app-error-retry'),
             appErrorBack:    document.getElementById('app-error-back'),
             resumePill:      document.getElementById('resume-pill'),
-            updatePill:      document.getElementById('update-pill')
+            updatePill:      document.getElementById('update-pill'),
+            resumenHoy:      document.getElementById('resumen-hoy')
         };
 
             // Explosión de partículas de colores al tocar el botón central.
@@ -3019,6 +3083,112 @@
             });
         }
         actualizarPastillaSeguir();
+
+        // --- RESUMEN DE HOY (v9) ---
+        // Agenda v22 guarda el resumen del día en localStorage (clave
+        // 'aidanai-resumen-hoy') y además lo manda por postMessage al
+        // padre: {tipo:'aidanai-resumen-hoy', resumen:{texto,
+        // generadoEn, fecha, proximo:{hora,titulo}|null,
+        // tareasPendientes, eventosHoy}}. Aquí se escucha solo si el
+        // mensaje viene de este mismo origen y con ese tipo; se guarda
+        // en localStorage y se repinta la línea bajo el reloj. Al
+        // arrancar se lee lo guardado, y cada minuto se relee y se
+        // repinta solo si el texto cambia (antigüedad y cambio de día
+        // sin machacar). Tocar la línea abre Agenda igual que la cruz
+        // (abrirRama: volver=todo y los avisos existentes).
+        // === RESUMEN HOY: INICIO LÓGICA PURA ===
+        const fechaLocalDe = (ahora) => {
+            const d = ahora instanceof Date ? ahora : new Date(ahora);
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+                '-' + String(d.getDate()).padStart(2, '0');
+        };
+        const esResumenHoyValido = (r) => !!r && typeof r === 'object' &&
+            typeof r.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha) &&
+            Number.isFinite(r.generadoEn) &&
+            Number.isFinite(r.tareasPendientes) &&
+            (r.proximo === null || (!!r.proximo && typeof r.proximo === 'object' &&
+                typeof r.proximo.hora === 'string' && typeof r.proximo.titulo === 'string')) &&
+            (r.eventosHoy === undefined || Number.isFinite(r.eventosHoy)) &&
+            (r.texto === undefined || typeof r.texto === 'string');
+        const textoResumenHoy = (resumen, ahoraMs) => {
+            if (!esResumenHoyValido(resumen) ||
+                resumen.fecha !== fechaLocalDe(ahoraMs)) {
+                return '📅 Abre Agenda para ver tu día';
+            }
+            const tareas = Math.max(0, Math.round(resumen.tareasPendientes));
+            const parteTareas = tareas === 1 ? '1 tarea pendiente'
+                : tareas + ' tareas pendientes';
+            let antiguedad = '';
+            const edadMin = Math.floor((ahoraMs - resumen.generadoEn) / 60000);
+            if (edadMin > 30) {
+                antiguedad = edadMin < 60 ? ' · hace ' + edadMin + ' min'
+                    : ' · hace ' + Math.floor(edadMin / 60) + ' h';
+            }
+            const sufijo = ' · ' + parteTareas + antiguedad;
+            if (!resumen.proximo) {
+                const sinEventos = resumen.eventosHoy > 0
+                    ? '📅 Sin más eventos hoy' : '📅 Sin eventos hoy';
+                return sinEventos + sufijo;
+            }
+            // Título recortado solo si es muy largo, para que el texto
+            // quepa en dos renglones sin cortar tareas ni antigüedad
+            const inicio = '📅 ' + resumen.proximo.hora + ' ';
+            let titulo = resumen.proximo.titulo.trim();
+            const maxTitulo = 84 - inicio.length - sufijo.length;
+            if (titulo.length > maxTitulo) {
+                titulo = titulo.slice(0, Math.max(1, maxTitulo - 1)).trimEnd() + '…';
+            }
+            return inicio + titulo + sufijo;
+        };
+        // === RESUMEN HOY: FIN LÓGICA PURA ===
+        const RESUMEN_HOY_KEY = 'aidanai-resumen-hoy';
+        let resumenHoyGuardado = null;
+        let resumenHoyPintado = '';
+        const pintarResumenHoy = () => {
+            const el = elements.resumenHoy;
+            if (!el) return;
+            const texto = textoResumenHoy(resumenHoyGuardado, Date.now());
+            if (texto === resumenHoyPintado) return;   // sin machacar el DOM
+            resumenHoyPintado = texto;
+            el.textContent = texto;
+            const deHoy = esResumenHoyValido(resumenHoyGuardado) &&
+                resumenHoyGuardado.fecha === fechaLocalDe(Date.now());
+            el.classList.toggle('resumen-hoy--sin-datos', !deHoy);
+            el.setAttribute('aria-label', texto.replace(/^📅 /, '') +
+                '. Toca para abrir Agenda');
+        };
+        const leerResumenHoyGuardado = () => {
+            try {
+                const crudo = localStorage.getItem(RESUMEN_HOY_KEY);
+                const leido = crudo ? JSON.parse(crudo) : null;
+                resumenHoyGuardado = esResumenHoyValido(leido) ? leido : null;
+            } catch (_) { resumenHoyGuardado = null; }
+            pintarResumenHoy();
+        };
+        leerResumenHoyGuardado();
+        window.addEventListener('message', (e) => {
+            if (e.origin !== window.location.origin) return;
+            if (!e.data || e.data.tipo !== 'aidanai-resumen-hoy') return;
+            if (!esResumenHoyValido(e.data.resumen)) return;
+            resumenHoyGuardado = e.data.resumen;
+            try {
+                localStorage.setItem(RESUMEN_HOY_KEY,
+                    JSON.stringify(e.data.resumen));
+            } catch (_) { /* sin almacenamiento: vale para esta vez */ }
+            pintarResumenHoy();
+        });
+        // Cada minuto: releer (por si Agenda lo guardó desde otra
+        // pestaña) y repintar la antigüedad o el cambio de día
+        setInterval(leerResumenHoyGuardado, 60000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) leerResumenHoyGuardado();
+        });
+        if (elements.resumenHoy) {
+            elements.resumenHoy.addEventListener('click', () => {
+                const item = document.getElementById('item-buscar');
+                if (item) abrirRama(item);
+            });
+        }
 
         // --- SERVICE WORKER + AVISO DE VERSIÓN NUEVA (v6) ---
         // Cuando una versión nueva queda lista en la memoria guardada

@@ -601,7 +601,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 21">v21</span>
+    <span id="version" aria-label="Versión 22">v22</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -911,6 +911,84 @@ function ocurrencias(desdeISO, hastaISO){
 }
 const ocurrenciasDia = iso => ocurrencias(iso, iso);
 
+/* ---------------- v22 · Resumen de hoy para Todo ----------------
+   Contrato compartido con Todo v9 (exacto):
+   - localStorage "aidanai-resumen-hoy" con JSON {texto, generadoEn (ms
+     epoch), fecha (YYYY-MM-DD local), proximo:{hora,titulo}|null,
+     tareasPendientes, eventosHoy}.
+   - texto ya formateado tal como lo pintará Todo, p. ej.
+     "18:00 Estudiar guitarra · 2 tareas pendientes" o
+     "Sin eventos hoy · 1 tarea pendiente" (singular correcto).
+   - Si Agenda va en un iframe, postMessage al padre
+     {tipo:"aidanai-resumen-hoy", resumen:{...}} a location.origin.
+   Solo lee eventos/tareas ya en memoria (con las repeticiones que caigan
+   hoy, de todos los usuarios sea cual sea el filtro en pantalla): nunca
+   dispara guardado ni descarga, y todo va en try/catch para que un fallo
+   del resumen jamás rompa la agenda.
+   - proximo: primer evento de hoy con hora que aún no ha empezado
+     (inicio >= hora actual, al minuto); si no queda ninguno con hora y
+     hay uno de todo el día hoy, ese, con hora "Todo el día" (un evento
+     sin hora válida se anuncia como "Sin hora"). Si hoy hubo eventos
+     pero ya pasaron todos, proximo es null y el texto dice
+     "Sin más eventos hoy".
+   - tareasPendientes: todas las tareas no hechas y no borradas, de
+     cualquier fecha (el modelo no limita las pendientes a hoy; igual
+     que el resumen para aiDANaI de la v17).
+   - eventosHoy: ocurrencias de hoy, repeticiones incluidas. */
+function calcularResumenHoy(ahora){
+  const instante = ahora instanceof Date ? ahora : new Date();
+  const fecha = aISO(instante);
+  const filtroAntes = filtroUsuario;
+  filtroUsuario = "todos";               // el resumen es de Dani y Norma, no del filtro en pantalla
+  let occHoy = [];
+  try { occHoy = ocurrencias(fecha, fecha); }
+  finally { filtroUsuario = filtroAntes; }
+  const minutosAhora = instante.getHours() * 60 + instante.getMinutes();
+  const horaDe = ev => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(ev.inicio || ""));
+    if (!m) return null;
+    const h = Number(m[1]), min = Number(m[2]);
+    return (h < 24 && min < 60) ? { minutos: h * 60 + min, texto: pad(h) + ":" + pad(min) } : null;
+  };
+  const tituloDe = ev => String(ev.titulo || "").trim() || "(Sin título)";
+  const siguiente = occHoy
+    .filter(o => !o.ev.todoDia && horaDe(o.ev))
+    .sort((a, b) => horaDe(a.ev).minutos - horaDe(b.ev).minutos)
+    .find(o => horaDe(o.ev).minutos >= minutosAhora);
+  let proximo = null;
+  if (siguiente) proximo = { hora: horaDe(siguiente.ev).texto, titulo: tituloDe(siguiente.ev) };
+  else {
+    const todoDia = occHoy.find(o => o.ev.todoDia);
+    const sinHora = occHoy.find(o => !o.ev.todoDia && !horaDe(o.ev));
+    if (todoDia) proximo = { hora: "Todo el día", titulo: tituloDe(todoDia.ev) };
+    else if (sinHora) proximo = { hora: "Sin hora", titulo: tituloDe(sinHora.ev) };
+  }
+  const tareasPendientes = tareas.filter(t => t && !t.deletedAt && !t.completada).length;
+  const textoTareas = tareasPendientes === 1 ? "1 tarea pendiente"
+    : tareasPendientes + " tareas pendientes";
+  const cabecera = proximo ? proximo.hora + " " + proximo.titulo
+    : (occHoy.length ? "Sin más eventos hoy" : "Sin eventos hoy");
+  return {
+    texto: cabecera + " · " + textoTareas,
+    generadoEn: instante.getTime(),
+    fecha,
+    proximo,
+    tareasPendientes,
+    eventosHoy: occHoy.length
+  };
+}
+function publicarResumenHoy(){
+  try {
+    const resumen = calcularResumenHoy(new Date());
+    try { localStorage.setItem("aidanai-resumen-hoy", JSON.stringify(resumen)); } catch(e){}
+    try {
+      if (window.parent && window.parent !== window)
+        window.parent.postMessage({ tipo: "aidanai-resumen-hoy", resumen }, location.origin);
+    } catch(e){}
+    return resumen;
+  } catch(e){ return null; }             // el resumen nunca rompe la agenda
+}
+
 /* ---------------- Render ---------------- */
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -972,7 +1050,7 @@ function renderTareas(c){
     if (!t) return;
     t.completada = !t.completada;
     t.updatedAt = new Date().toISOString();
-    render(); await guardarLocal(); marcarPendiente();
+    render(); publicarResumenHoy(); await guardarLocal(); marcarPendiente();
   });
   c.querySelectorAll("[data-tarea]").forEach(el => el.onclick = () => abrirEditorTarea(el.dataset.tarea));
 }
@@ -1140,7 +1218,7 @@ $("btn-guardar-tarea").onclick = async () => {
       color: COLOR_USUARIO[usuario], etiqueta: "", subtareas: "", createdAt: ahora,
       syncVersion: "", source: "agenda-github", deviceId: "", ...datos });
   }
-  cerrarEditorTarea(); render();
+  cerrarEditorTarea(); render(); publicarResumenHoy();
   await guardarLocal(); marcarPendiente();
 };
 $("btn-borrar-tarea").onclick = async () => {
@@ -1149,7 +1227,7 @@ $("btn-borrar-tarea").onclick = async () => {
   anadirTumbaTarea(editandoTareaId);
   const t = tareas.find(x => x.id === editandoTareaId);
   if (t){ t.deletedAt = new Date().toISOString(); t.updatedAt = t.deletedAt; }
-  cerrarEditorTarea(); render();
+  cerrarEditorTarea(); render(); publicarResumenHoy();
   await guardarLocal(); marcarPendiente();
   toast("Tarea eliminada");
 };
@@ -1183,7 +1261,7 @@ $("btn-guardar").onclick = async () => {
   }
   try { localStorage.setItem("agenda_usuario_defecto", datos.usuario); } catch(e){}
   diaSel = fecha; cursor = deISO(fecha);
-  cerrarEditor(); render();
+  cerrarEditor(); render(); publicarResumenHoy();
   await guardarLocal(); marcarPendiente();
 };
 $("btn-borrar").onclick = async () => {
@@ -1191,7 +1269,7 @@ $("btn-borrar").onclick = async () => {
   if (!confirm("¿Eliminar este evento" + (eventos.find(e => e.id === editandoId)?.repetir ? " y toda su serie" : "") + "?")) return;
   anadirTumba(editandoId);
   eventos = eventos.filter(e => e.id !== editandoId);
-  cerrarEditor(); render();
+  cerrarEditor(); render(); publicarResumenHoy();
   await guardarLocal(); marcarPendiente();
   toast("Evento eliminado");
 };
@@ -1790,7 +1868,7 @@ async function subirNube(tk, esReintento412){
       const datosNube = await excelAEventos(buffer);
       eventos = fusionar(eventos, datosNube.eventos);
       tareas = fusionarTareas(tareas, datosNube.tareas);
-      await guardarLocal(); render();
+      await guardarLocal(); render(); publicarResumenHoy();
     }
   }
   comprobarAntiVaciado();                             // si quedaría vacío sin borrados, no se sube
@@ -1808,7 +1886,7 @@ async function subirNube(tk, esReintento412){
       const datosNube = await excelAEventos(buffer);  // registra base y guarda el eTag nuevo tras parsear
       eventos = fusionar(eventos, datosNube.eventos);
       tareas = fusionarTareas(tareas, datosNube.tareas);
-      await guardarLocal(); render();
+      await guardarLocal(); render(); publicarResumenHoy();
     }
     return subirNube(tk, true);                       // reintento siempre con If-Match, nunca PUT incondicional
   }
@@ -2004,7 +2082,7 @@ async function sincronizar(){
     await subirNube(tk);
     pendienteNube = false;
     try { localStorage.removeItem("agenda_pendiente"); } catch(e){}
-    estadoBase();
+    estadoBase(); publicarResumenHoy();   // v22: resumen fresco tras sincronizar
     return true;
   } catch(e){
     // Si falla, pendienteNube sigue activo: nunca se pinta «Guardado ✓»
@@ -2056,6 +2134,7 @@ function quizasActualizarAlCerrar(){
   setTimeout(() => actualizarSuaveAgenda("cierre"), 400);
 }
 async function actualizarSuaveAgenda(motivo){
+  publicarResumenHoy();   // v22: al volver a la rama, resumen con la hora actual aunque no se descargue
   if (formularioAbierto()){
     if (!actualizacionAlCerrar && motivo === "mensaje")
       toast("Actualizaré la agenda al cerrar el formulario");
@@ -2079,7 +2158,7 @@ async function actualizarSuaveAgenda(motivo){
       const datosNube = await excelAEventos(buffer); // lector tolerante; eTag solo tras parsear bien
       eventos = fusionar(eventos, datosNube.eventos);
       tareas = fusionarTareas(tareas, datosNube.tareas);
-      await guardarLocal(); render();
+      await guardarLocal(); render(); publicarResumenHoy();
     }
     if (!pendienteNube) estadoBase();                // «Guardado en OneDrive ✓» solo si de verdad lo está
   } catch(e){
@@ -2120,7 +2199,7 @@ async function conectarYSincronizar(){
       const datosNube = await excelAEventos(buffer);
       eventos = fusionar(eventos, datosNube.eventos);
       tareas = fusionarTareas(tareas, datosNube.tareas);
-      await guardarLocal(); render();
+      await guardarLocal(); render(); publicarResumenHoy();
     }
     pendienteNube = true;
     const ok = await sincronizar();
@@ -2149,7 +2228,7 @@ $("btn-salir").onclick = async () => {
 };
 window.addEventListener("online", () => { if (cuenta && pendienteNube) sincronizar(); });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden){ render(); comprobarAvisos(); if (cuenta && pendienteNube) sincronizar(); }
+  if (!document.hidden){ render(); comprobarAvisos(); publicarResumenHoy(); if (cuenta && pendienteNube) sincronizar(); }
 });
 
 /* ---------------- Arranque ---------------- */
@@ -2157,7 +2236,7 @@ document.addEventListener("visibilitychange", () => {
   eventos = await cargarLocal();
   if (!["mes","semana","dia","tareas"].includes(vista)) vista = "mes";
   if (!["todos","Dani","Norma","Ambos"].includes(filtroUsuario)) filtroUsuario = "todos";
-  render(); estadoBase(); comprobarAvisos();
+  render(); estadoBase(); comprobarAvisos(); publicarResumenHoy();   // v22: resumen con los datos locales
   if ("serviceWorker" in navigator){
     navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});   // alcance: solo buscar/
   }
@@ -2172,7 +2251,7 @@ document.addEventListener("visibilitychange", () => {
         const datosNube = await excelAEventos(buffer);
         eventos = fusionar(eventos, datosNube.eventos);
         tareas = fusionarTareas(tareas, datosNube.tareas);
-        await guardarLocal(); render();
+        await guardarLocal(); render(); publicarResumenHoy();
       }
       if (pendienteNube) sincronizar(); else estadoBase();
     }

@@ -1,6 +1,8 @@
-const CACHE_NAME = 'aidanai-todo-v8';
+const CACHE_NAME = 'aidanai-todo-v9';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+// v9: resumen de hoy de Agenda bajo el reloj en la raíz
+// (localStorage aidanai-resumen-hoy + postMessage de Agenda v22).
 // v8: al volver a Cuentas/Agenda tras más de 5 min sin verse, la raíz les
 // avisa por postMessage (aidanai-volver-rama) para que refresquen datos.
 // v7: atajos de pulsación larga con acción (Nuevo gasto, Nuevo evento,
