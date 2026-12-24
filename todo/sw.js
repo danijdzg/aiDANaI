@@ -1,6 +1,7 @@
-const CACHE_NAME = 'aidanai-todo-v11';
+const CACHE_NAME = 'aidanai-todo-v12';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+// v12: cerrar ramas de verdad (✕ Cerrar en burbuja, ✕ Cerrar todo en raíz) y arranque siempre en el menú al reabrir.
 // v11: ayuda pormenorizada para Norma dentro de la raíz (botón ? Ayuda).
 // v10: manifest solo «any» para que Android añada margen y no recorte
 // el lema del icono (PNG maskable con zona segura listo en local,
