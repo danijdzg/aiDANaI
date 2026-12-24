@@ -580,6 +580,13 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
 }
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none !important;transition:none !important}}
 
+/* ===== v17 · Compartir con aiDANaI ===== */
+#btn-compartir-aidanai{width:100%;margin-top:10px;padding:11px 14px;border-radius:14px;
+  background:rgba(0,184,255,.12);border:1px solid rgba(0,184,255,.45);color:#fff;
+  font-size:15px;font-weight:900;letter-spacing:.2px;box-shadow:0 4px 16px rgba(0,184,255,.18);
+  transition:transform .15s,background .2s}
+#btn-compartir-aidanai:active{transform:scale(.98);background:rgba(0,184,255,.22)}
+
 </style>
 </head>
 <body>
@@ -594,7 +601,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 16">v16</span>
+    <span id="version" aria-label="Versión 17">v17</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -613,6 +620,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
     <button data-filtro="Norma">🩷 Norma</button>
     <button data-filtro="Ambos"><span class="estrella-ambos" aria-hidden="true">★</span> Ambos</button>
   </div>
+  <button id="btn-compartir-aidanai" type="button">📋 Compartir con aiDANaI</button>
 </header>
 
 <main id="contenido"></main>
@@ -1788,6 +1796,119 @@ async function subirNube(tk, esReintento412){
 }
 
 /* ---------------- Estado y cola de guardado ---------------- */
+
+/* ---------------- Compartir con aiDANaI (v17) ----------------
+   Genera un resumen en texto de eventos (próximos 30 días) y tareas
+   para pegarlo en el chat. Solo lee los datos ya cargados en la app:
+   no toca el Excel, la sincronización ni ningún dato guardado. */
+const REPETIR_TXT = { diaria:"cada día", semanal:"cada semana", mensual:"cada mes", anual:"cada año" };
+function avisoTxt(v){
+  if (v === "" || v === null || v === undefined) return "";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  if (n === 0) return "aviso en el momento";
+  if (n === 60) return "aviso 1 hora antes";
+  if (n === 1440) return "aviso 1 día antes";
+  if (n % 1440 === 0) return "aviso " + (n / 1440) + " días antes";
+  if (n % 60 === 0) return "aviso " + (n / 60) + " horas antes";
+  return "aviso " + n + " min antes";
+}
+function resumenParaAiDANaI(){
+  const hoy = hoyISO();
+  const hasta = aISO(sumarDias(deISO(hoy), 30));
+  const ahora = new Date();
+  const lineas = [];
+  lineas.push("📅 Agenda Dani y Norma — resumen para aiDANaI");
+  lineas.push("Generado el " + fechaLarga(hoy) + " a las " + pad(ahora.getHours()) + ":" + pad(ahora.getMinutes()));
+  lineas.push("");
+  lineas.push("EVENTOS (próximos 30 días, del " + fechaLarga(hoy) + " al " + fechaLarga(hasta) + ")");
+  // Todos los usuarios, sea cual sea el filtro que se esté viendo
+  const filtroAntes = filtroUsuario;
+  filtroUsuario = "todos";
+  let occ = [];
+  try { occ = ocurrencias(hoy, hasta); } finally { filtroUsuario = filtroAntes; }
+  if (!occ.length){
+    lineas.push("- Sin eventos en los próximos 30 días.");
+  } else {
+    let fechaActual = "";
+    for (const o of occ){
+      if (o.fecha !== fechaActual){ fechaActual = o.fecha; lineas.push(fechaLarga(o.fecha) + ":"); }
+      const ev = o.ev;
+      const partes = [horaTxt(ev), ev.titulo || "(Sin título)", normalizarUsuario(ev.usuario)];
+      if (ev.repetir && REPETIR_TXT[ev.repetir]) partes.push("se repite " + REPETIR_TXT[ev.repetir]);
+      const av = avisoTxt(ev.avisoMin);
+      if (av) partes.push(av);
+      if (ev.notas) partes.push("Notas: " + String(ev.notas).replace(/\s+/g, " ").trim());
+      lineas.push("- " + partes.join(" · "));
+    }
+  }
+  const ordenTarea = (a,b) =>
+    String(a.fecha || "9999-99-99").localeCompare(String(b.fecha || "9999-99-99")) ||
+    (ORDEN_PRIO[a.prioridad] ?? 1) - (ORDEN_PRIO[b.prioridad] ?? 1) ||
+    String(a.titulo || "").localeCompare(String(b.titulo || ""));
+  const lineaTarea = (t, marca) => {
+    const partes = [t.titulo || "(Sin título)", normalizarUsuario(t.usuario)];
+    if (t.fecha) partes.push(fechaLarga(t.fecha));
+    if (t.prioridad) partes.push("prioridad " + t.prioridad);
+    if (t.etiqueta) partes.push(String(t.etiqueta));
+    if (t.notas) partes.push("Notas: " + String(t.notas).replace(/\s+/g, " ").trim());
+    return marca + " " + partes.join(" · ");
+  };
+  const vivas = tareas.filter(t => !t.deletedAt);
+  const pendientes = vivas.filter(t => !t.completada).sort(ordenTarea);
+  lineas.push("");
+  lineas.push("TAREAS PENDIENTES (" + pendientes.length + ")");
+  if (!pendientes.length) lineas.push("- Sin tareas pendientes.");
+  else pendientes.forEach(t => lineas.push(lineaTarea(t, "☐")));
+  // Hechas recientes (últimos 30 días según su última edición), máximo 20
+  const limiteHechas = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const hechas = vivas.filter(t => t.completada &&
+      (!t.updatedAt || Date.parse(t.updatedAt) >= limiteHechas))
+    .sort((a,b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+    .slice(0, 20);
+  lineas.push("");
+  lineas.push("TAREAS HECHAS RECIENTES (" + hechas.length + ")");
+  if (!hechas.length) lineas.push("- Ninguna en los últimos 30 días.");
+  else hechas.forEach(t => lineas.push(lineaTarea(t, "☑")));
+  return lineas.join("\n");
+}
+async function copiarTexto(texto){
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch(e){ /* se prueba la vía antigua */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = texto;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select(); ta.setSelectionRange(0, texto.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch(e){ return false; }
+}
+$("btn-compartir-aidanai").onclick = async () => {
+  const texto = resumenParaAiDANaI();
+  const copiado = await copiarTexto(texto);
+  if (navigator.share){
+    try {
+      await navigator.share({ title: "Agenda Dani y Norma", text: texto });
+      toast(copiado ? "Resumen copiado. Pégamelo en el chat 📋" : "Resumen compartido 📋");
+      return;
+    } catch(e){
+      if (e && e.name === "AbortError"){
+        toast(copiado ? "Resumen copiado. Pégamelo en el chat 📋" : "No se compartió el resumen");
+        return;
+      }
+    }
+  }
+  toast(copiado ? "Resumen copiado. Pégamelo en el chat 📋" : "No se pudo copiar el resumen");
+};
+
 function pintarEstado(clase, texto){
   $("estado").className = clase || "";
   $("estado-txt").textContent = texto;
