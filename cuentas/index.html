@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v29 · 24-12-2026';
+    window.APP_VERSION = 'v30 · 24-12-2026';
     // Silencia únicamente un falso positivo frecuente de canales async de extensiones/navegador.
     // No tapa errores reales de la aplicación: OneDrive, Excel, gráficos o guardado siguen saliendo en consola.
     (function() {
@@ -2578,7 +2578,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v29 · 24-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:12px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v30 · 24-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -4927,9 +4927,10 @@ window.CopiaLocal = (() => {
                 if (typeof cambiarModo === 'function') cambiarModo('cloud');
                 const cuando = new Date(registro.fecha).toLocaleString('es-ES',
                     { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+                const motivo = window._ultimoErrorNube ? ' Motivo: ' + String(window._ultimoErrorNube).slice(0, 160) : '';
                 if (typeof notify === 'function') notify(
                     '📱 No se pudo conectar con OneDrive: trabajando con la copia cifrada del móvil (' + cuando +
-                    '). Puedes apuntar gastos; se sincronizarán al volver la conexión con OneDrive.', 'warning');
+                    '). Toca el botón ☁️ de arriba para conectar.' + motivo, 'warning');
                 return true;
             }
         } catch (e) {
@@ -5562,7 +5563,8 @@ return this._cachedToken;
 // ==========================================
 // 🛡️ OBTENER TOKEN (CON CACHÉ EN MEMORIA + DEDUPLICACIÓN)
 // ==========================================
-async getToken(forceRefresh = false) {
+async getToken(forceRefresh = false, opts) {
+const soloSilencioso = !!(opts && opts.soloSilencioso);
 if (!forceRefresh && this._cachedToken && Date.now() < this._tokenExpiresAt) {
     return this._cachedToken;
 }
@@ -5574,6 +5576,7 @@ this._tokenPromise = (async () => {
         await this._ensureMsalReady();
         const cuenta = this._cuentaActiva();
         if (!cuenta) {
+            window._ultimoErrorNube = "sin-sesion: no hay ninguna sesión de Microsoft guardada en este móvil";
             throw new Error("No hay ninguna sesión iniciada en OneDrive.");
         }
         this._fijarCuenta(cuenta);
@@ -5586,6 +5589,12 @@ this._tokenPromise = (async () => {
             const response = await this.msalInstance.acquireTokenSilent(request);
             return this._storeToken(response);
         } catch (error) {
+            // v30: al arrancar NO se abre ventana de Microsoft sin que
+            // Dani toque nada: el navegador la bloquea (sin gesto) y la
+            // app caía a la copia local. En silencio se devuelve el
+            // error real; la ventana solo sale desde el botón ☁️.
+            window._ultimoErrorNube = (error && (error.errorCode || error.name) ? (error.errorCode || error.name) + ': ' : '') + ((error && error.message) || String(error));
+            if (soloSilencioso) throw error;
             try {
                 const response = await this.msalInstance.acquireTokenPopup({
                     scopes: request.scopes,
@@ -5825,7 +5834,7 @@ async function iniciarSistema() {
     // 1. PRIMER INTENTO: CONEXIÓN SILENCIOSA
     try {
         if(barra) barra.innerText = "☁️ Verificando Nube...";
-        await oneDrive.getToken(); 
+        await oneDrive.getToken(false, { soloSilencioso: true });
         if(barra) barra.innerText = "⬇️ Bajando datos...";
         const wb = await oneDrive.loadFile();
         
@@ -5835,6 +5844,7 @@ async function iniciarSistema() {
         }
 
         await procesarLibroLeido(wb, { origen: 'nube', baseMeta: oneDrive._ultimaDescarga });
+        window._ultimoErrorNube = null;
         // ÉXITO: Activamos modo nube
         cambiarModo('cloud');
         // Pendientes del journal reaplicados: subirlos ahora que hay base.
@@ -5843,7 +5853,7 @@ async function iniciarSistema() {
         }
         if(barra) barra.innerText = "✅ Sincronizado";
     } catch (error) {
-        
+        if (!window._ultimoErrorNube) window._ultimoErrorNube = (error && (error.code || error.name) ? (error.code || error.name) + ': ' : '') + ((error && error.message) || String(error));
         // ---> 🛑 DETENEMOS TAMBIÉN EN CASO DE ERROR DE RED <---
         if (typeof window.detenerAnimacionCargaNumeros === 'function') {
             window.detenerAnimacionCargaNumeros();
@@ -6031,7 +6041,7 @@ window.iniciarCargaNube = async function() {
             await oneDrive.getToken();
         } catch (tokenError) {
             // Si el error es porque no hay sesión, lanzamos el Login interactivo (Popup)
-            if (tokenError.message.includes("sesión iniciada") || tokenError.message.includes("interaction_required")) {
+            if (/sesión|sesion|interaction|popup|login|consent/i.test(tokenError.message || "")) {
                 notify("Abriendo inicio de sesión...", "loading");
                 await oneDrive.login(); 
             } else {
@@ -6056,7 +6066,7 @@ window.iniciarCargaNube = async function() {
         // -------------------------------------------
 
     } catch (e) {
-        notify("❌ Error de conexión", "error");
+        notify("❌ Error de conexión: " + String((e && e.message) || e).slice(0, 160), "error");
     }
 };
 // 2. LÓGICA DE DESCARGA DE ONEDRIVE
@@ -11025,8 +11035,7 @@ if (typeof oneDrive !== 'undefined') {
 // que llegue mientras tanto la espere en silencio en vez de
 // chocar con la puerta SIN_BASE_NUBE y mostrar el aviso molesto.
 window._arranqueNubePromise = (async () => {
-let token = await oneDrive.getToken().catch(() => null);
-if (!token && navigator.onLine) { await new Promise(r => setTimeout(r, 2500)); token = await oneDrive.getToken().catch(() => null); }
+let token = await oneDrive.getToken(false, { soloSilencioso: true }).catch(() => null);
 if (token) {
 if (typeof iniciarSistema === 'function') await iniciarSistema();
 } else if (!(window.CopiaLocal && await window.CopiaLocal.intentarAperturaLocal())) {
@@ -13848,6 +13857,8 @@ window.abrirPantallaSync = function(){
     +'<div style="display:flex;justify-content:space-between;align-items:center;"><h2 style="margin:0;font-size:19px;">Sincronización</h2>'
     +'<button onclick="window.cerrarPantallaSync()" aria-label="Cerrar" style="min-width:44px;min-height:44px;background:transparent;border:none;color:#fff;font-size:20px;cursor:pointer;">✕</button></div>'
     +'<p style="color:#aaa;margin:6px 0 0;">'+esc(estadoTxt)+'</p>'
+    +(window._ultimoErrorNube?'<p style="color:#FFD60A;margin:8px 0 0;font-size:12px;word-break:break-word;">Último error de conexión: '+esc(String(window._ultimoErrorNube).slice(0,300))+'</p>'
+      +'<button onclick="window.cerrarPantallaSync();if(window.iniciarCargaNube)window.iniciarCargaNube();" style="width:100%;min-height:48px;border-radius:12px;border:none;background:#00B8FF;color:#000;font-weight:900;cursor:pointer;margin-top:10px;">☁️ Conectar con OneDrive</button>':'')
     +(otra&&j.ops.length?'<div style="background:#2a2100;border:1px solid #FFD60A;border-radius:14px;padding:12px;margin:12px 0;">Estos cambios pendientes son de otra cuenta o archivo y no se mezclan con tus datos actuales. Puedes archivarlos en este móvil para que dejen de bloquear el guardado.'
       +'<button onclick="window._syncArchivarJournal()" style="display:block;width:100%;min-height:44px;margin-top:10px;border-radius:10px;border:none;background:#FFD60A;color:#000;font-weight:800;cursor:pointer;">Archivarlos en este móvil</button></div>':'')
     +filas
