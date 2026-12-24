@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-menu-v26'; // Subimos la versión para forzar la actualización
+const CACHE_NAME = 'aidanai-menu-v27'; // Subimos la versión para forzar la actualización
 const urlsToCache = [
   './',
   './index.html',
@@ -28,7 +28,7 @@ self.addEventListener('activate', event => {
     caches.keys().then(cacheNames => {
       return Promise.all(
         cacheNames.map(cacheName => {
-          if (cacheName !== CACHE_NAME) {
+          if (cacheName.startsWith('aidanai-menu-') && cacheName !== CACHE_NAME) {
             console.log('[Service Worker] Borrando caché antigua:', cacheName);
             return caches.delete(cacheName);
           }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-todo-v3';
+const CACHE_NAME = 'aidanai-todo-v4';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(urlsToCache))); });
