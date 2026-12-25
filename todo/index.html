@@ -1714,7 +1714,8 @@
             .root-pill:not([hidden]),.widget-pill{ animation:none !important; }
             .app-bubble,.root-pill,.app-bubble__btn{ transition:none !important; }
         }
-        .quote-container.quote-oculta{ opacity:0 !important; pointer-events:none !important; }
+        .quote-container{ transition:opacity .35s ease, transform .35s ease; }
+        .quote-container.quote-oculta{ opacity:0 !important; pointer-events:none !important; transform:translateX(-50%) translateY(14px) !important; }
         /* Pantallas bajas: bloque superior compacto para que quepa
            todo apilado sin tocar la cruz */
         @media (max-height:720px){
@@ -1851,7 +1852,7 @@
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
     <button type="button" id="help-btn" aria-label="Abrir ayuda">? Ayuda</button>
-    <div class="app-version" aria-label="Versión 17">Todo en uno · v17</div>
+    <div class="app-version" aria-label="Versión 18">Todo en uno · v18</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -2045,12 +2046,12 @@
 <li><strong>El resumen de hoy</strong>, una línea verde con tu próximo evento y tus tareas.</li>
 <li>A veces, dos pastillas de ayuda: <strong>«Seguir en…»</strong> y <strong>«✕ Cerrar todo»</strong>, de las que te hablo más abajo.</li>
 <li><strong>La cruz de colores</strong> con Agenda, Cuentas, Gym y Calculadora, y el dibujo de aiDANaI en el centro.</li>
-<li>Abajo, <strong>una frase bonita</strong> que cambia de vez en cuando. Tócala y saldrá otra, como abrir una galletita de la suerte. 🍪</li>
+<li>Abajo, <strong>una frase bonita</strong> que cambia de vez en cuando, cuando la cruz de colores está cerrada (al abrirla, la frase se esconde para no estorbar). Tócala y saldrá otra, como abrir una galletita de la suerte. 🍪</li>
 </ol>
 <p>Con solo mirar esta pantalla ya sabes la hora, el tiempo, cómo va tu día y dónde tocar. ¡Eso ya es dominarla!</p>
 <h3>La hora y la fecha</h3>
 <p>Arriba del todo está la hora en grande, con los segundos pequeños, y debajo la fecha. No tienes que tocar nada: se pone sola en hora.</p>
-<p>Abajo puede aparecer una frase bonita que cambia de vez en cuando. Es solo decoración; si la tocas, simplemente sale otra.</p>
+<p>Abajo aparece una frase bonita que cambia de vez en cuando, solo cuando la cruz de colores está cerrada: al tocar el dibujo central y desplegar los 4 iconos, la frase se esconde, y vuelve al cerrarla. Es solo decoración; si la tocas, simplemente sale otra.</p>
 <h3>El tiempo</h3>
 <p>Debajo de la hora hay una pastilla con el tiempo, por ejemplo «☀️ 19° Despejado · San Antonio». Te dice la temperatura y si hace sol, nubes o lluvia.</p>
 <ul>
@@ -2783,8 +2784,19 @@
         };
         syncMenuAccess(false);
 
+        // v18: la cita solo se ve con la cruz plegada; al desplegar
+        // los 4 iconos se oculta (sin solapes) y al plegar vuelve.
+        const syncQuoteVisibility = () => {
+            if (elements.quoteContainer) {
+                elements.quoteContainer.classList.toggle('quote-oculta', state.menuOpen);
+                elements.quoteContainer.setAttribute('aria-hidden', state.menuOpen ? 'true' : 'false');
+            }
+        };
+        syncQuoteVisibility();
+
         const openMenu = () => {
             state.menuOpen = true;
+            syncQuoteVisibility();
             syncMenuAccess(true);
             vibrate(CONFIG.MENU_VIBRATION);
             elements.mainContent.classList.add('main-content--blurred');
@@ -2800,6 +2812,8 @@
         const closeMenu = () => {
             ultimoToqueCentral = 0;
             state.menuOpen = false;
+            syncQuoteVisibility();
+            pedirAjusteRaiz();
             syncMenuAccess(false);
             elements.mainContent.classList.remove('main-content--blurred');
             elements.menuContainer.classList.remove('menu-container--active');
@@ -3009,7 +3023,8 @@
             screen.style.removeProperty('--menu-cy');
             screen.style.removeProperty('--orbit-ry');
             screen.style.removeProperty('--fab-size');
-            if (quote) quote.classList.remove('quote-oculta');
+            // v18: la cita no la toca el anti-solapes; visible solo
+            // con la cruz plegada (syncQuoteVisibility).
             const sr = screen.getBoundingClientRect();
             const escala = sr.height / (screen.clientHeight || sr.height) || 1;
             const rel = (r) => ({ top:(r.top-sr.top)/escala, bottom:(r.bottom-sr.top)/escala });
@@ -3039,14 +3054,11 @@
                 if (q.top > 0) limite = Math.min(limite, q.top - 8);
             }
             const calcBottom = menuCy + orbitBase + itemBase / 2 + 41;
+            // Con la cruz desplegada la cita está oculta: todo el
+            // hueco inferior es para la cruz. Plegada, la cita se
+            // respeta y si falta sitio se encoge la órbita/logo.
+            if (state.menuOpen) limite = screen.clientHeight - 8;
             let bajar = Math.max(0, Math.min(falta, limite - calcBottom));
-            if (bajar < falta && quote) {
-                // Sin sitio: la cita cede su hueco (vuelve en cuanto
-                // las pastillas desaparecen) antes que montar la cruz
-                quote.classList.add('quote-oculta');
-                limite = screen.clientHeight - 8;
-                bajar = Math.max(0, Math.min(falta, limite - calcBottom));
-            }
             let nuevoCy = menuCy + bajar;
             falta -= bajar;
             if (falta > 0) {
