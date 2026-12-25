@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v36 · 25-12-2026';
+    window.APP_VERSION = 'v37 · 25-12-2026';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -2970,7 +2970,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:16px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v36 · 25-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:16px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v37 · 25-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -5880,6 +5880,12 @@ async _inicializarMsal() {
 if (this.msalInstance) return this.msalInstance;
 await window.AppAssets.msal();
 this.msalInstance = new msal.PublicClientApplication(MSAL_CONFIG);
+// v37: si volvemos del inicio de sesión por redirect (misma ventana),
+// recoger la cuenta aquí para que la conexión silenciosa ya funcione.
+try {
+const respRedirect = await this.msalInstance.handleRedirectPromise();
+if (respRedirect && respRedirect.account) this._fijarCuenta(respRedirect.account);
+} catch (e) {}
 return this.msalInstance;
 }
 async _ensureMsalReady() {
@@ -6008,7 +6014,6 @@ return this._tokenPromise;
 async login() {
 await this._ensureMsalReady();
 try {
-await this.msalInstance.handleRedirectPromise().catch(()=>{});
 const resp = await this.msalInstance.loginPopup({
 scopes: ["User.Read", "Files.ReadWrite.All"],
 prompt: "select_account"
@@ -6016,8 +6021,25 @@ prompt: "select_account"
 if (resp && resp.account) this._fijarCuenta(resp.account);
 return this._storeToken(resp);
 } catch (e) {
-if (e.message && e.message.includes("popup")) alert("Permite las ventanas emergentes.");
-throw e;
+// v37: en la PWA instalada la ventana emergente se bloquea
+// (popup_window_error, igual que en ctas) y dentro de Todo el
+// iframe tampoco puede mostrar la página de Microsoft. Salida:
+// dentro de Todo se abre Cuentas a pantalla completa y allí se
+// conecta por redirect en la misma ventana, sin emergente.
+const esPopup = /popup|window|blocked|empty_window/i.test(String((e && (e.errorCode || e.message)) || e));
+if (!esPopup) throw e;
+if (window.self !== window.top) {
+try { localStorage.setItem("aidanai_conectar_al_abrir", String(Date.now())); } catch (err) {}
+notify("Abriendo Cuentas a pantalla completa para conectar con OneDrive…", "loading");
+window.top.location.href = redirectExacta + "?volver=todo";
+throw new Error("Abriendo Cuentas a pantalla completa para conectar…");
+}
+notify("Conectando con Microsoft en esta misma ventana…", "loading");
+await this.msalInstance.loginRedirect({
+scopes: ["User.Read", "Files.ReadWrite.All"],
+prompt: "select_account"
+});
+throw new Error("Redirigiendo a Microsoft…");
 }
 }
 // --- 2. LOCALIZADOR ---
@@ -11483,6 +11505,17 @@ window._sincronizandoArranque = true;
 window._arranqueNubePromise = (async () => {
 try {
 let token = await oneDrive.getToken(false, { soloSilencioso: true }).catch(() => null);
+// v37: venimos de Todo para conectar a pantalla completa
+let _conectarAlAbrir = false;
+try {
+const _marca = Number(localStorage.getItem("aidanai_conectar_al_abrir") || 0);
+if (_marca && Date.now() - _marca < 10 * 60 * 1000 && window.self === window.top) _conectarAlAbrir = true;
+localStorage.removeItem("aidanai_conectar_al_abrir");
+} catch (eMarca) {}
+if (!token && _conectarAlAbrir && typeof window.iniciarCargaNube === 'function') {
+await window.iniciarCargaNube();
+token = await oneDrive.getToken(false, { soloSilencioso: true }).catch(() => null);
+}
 if (token) {
 if (typeof iniciarSistema === 'function') await iniciarSistema();
 } else if (window._arranqueDesdeCopia) {
