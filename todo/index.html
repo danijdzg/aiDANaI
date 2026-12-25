@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v13) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-todo-v14) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1095,6 +1095,9 @@
         .fab-button{
             display:flex; align-items:center; justify-content:center;
             border-radius:24%;
+            /* v14: doble toque sin zoom, solo en este botón */
+            touch-action:manipulation;
+            -webkit-tap-highlight-color:transparent;
         }
         .fab-button__img{
             width:84%; height:84%; border-radius:20%;
@@ -1729,7 +1732,7 @@
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
     <button type="button" id="help-btn" aria-label="Abrir ayuda">? Ayuda</button>
-    <div class="app-version" aria-label="Versión 13">Todo en uno · v13</div>
+    <div class="app-version" aria-label="Versión 14">Todo en uno · v14</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -1838,7 +1841,7 @@
             </a>
         </div>
 
-        <button id="fab-button" class="fab-button" type="button" aria-label="Abrir menú principal" aria-expanded="false">
+        <button id="fab-button" class="fab-button" type="button" aria-label="Abrir o cerrar la cruz. Doble toque para abrir el Menú" aria-expanded="false">
             <span class="fab-aura" aria-hidden="true"></span>
             <span class="fab-ring" aria-hidden="true"></span>
             <img src="icon-512-mini.png" class="fab-button__img" alt="">
@@ -1903,6 +1906,7 @@
 <p>Al abrir Todo en uno <strong>siempre verás primero esta pantalla</strong>, nunca una aplicación que quedó abierta de antes. Es tu punto de partida, como el recibidor de casa: desde aquí vas a donde quieras y aquí vuelves siempre.</p>
 <p>Verás una pantalla negra con estrellas, la hora en grande y cuatro botones de colores en forma de cruz. Arriba a la izquierda está el botón <strong>«? Ayuda»</strong> (este que has tocado, ¡muy bien!) y arriba a la derecha, en pequeñito, la versión de la aplicación. No tienes que tocarla; solo sirve para saber que está actualizada.</p>
 <p>Si al principio solo ves el dibujo central de aiDANaI, <strong>tócalo una vez</strong> y aparecerá la cruz.</p>
+<p>Y aquí va un truco que te va a encantar, Norma ✨: si tocas <strong>dos veces seguidas</strong> el dibujo central de aiDANaI, se abre el <strong>Menú principal</strong>, el de la órbita con todas las aplicaciones. Un toque abre o cierra la cruz, como siempre; <strong>dos toques seguidos</strong> te llevan al Menú. Y no te preocupes: si tenías alguna aplicación abierta dentro, antes de salir te avisará, por si estabas a mitad de algo sin guardar. ¡Pruébalo, es facilísimo! 💛</p>
 <h3>La cruz de colores</h3>
 <p>Cada color es siempre la misma aplicación, para que la reconozcas de un vistazo:</p>
 <ul>
@@ -2687,7 +2691,33 @@
 
         const toggleMenu = () => state.menuOpen ? closeMenu() : openMenu();
 
-        elements.fabButton.addEventListener('click', toggleMenu);
+        // v14: doble toque en el botón central abre el Menú principal
+        // (camino de vuelta del doble toque del Menú que abre Todo).
+        // Un toque sigue abriendo/cerrando la cruz al instante; si llega
+        // un segundo toque en 400 ms, se sale al Menú. Si hay ramas
+        // abiertas dentro, el mismo aviso que al salir a Gym.
+        let ultimoToqueCentral = 0;
+        const salirAlMenu = () => {
+            const abiertas = Object.keys(appFrames)
+                .map(id => CONFIG.ITEM_NAMES[id] || id);
+            if (abiertas.length && !window.confirm(
+                'Al salir al Menú se cerrarán ' + abiertas.join(', ') +
+                ' abiertas dentro de Todo en uno y podrías perder cambios sin guardar.' +
+                '\n\n¿Salir al Menú igualmente?')) {
+                return;
+            }
+            window.location.href = '../menu/';
+        };
+        elements.fabButton.addEventListener('click', () => {
+            const ahora = Date.now();
+            if (ahora - ultimoToqueCentral <= 400) {
+                ultimoToqueCentral = 0;
+                salirAlMenu();
+                return;
+            }
+            ultimoToqueCentral = ahora;
+            toggleMenu();
+        });
         elements.closeBtn.addEventListener('click', closeMenu);
         elements.closeOverlay.addEventListener('click', closeMenu);
         elements.fabHint.addEventListener('animationend', () => { elements.fabHint.style.display = 'none'; });
