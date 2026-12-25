@@ -1,6 +1,6 @@
-const CACHE_NAME = 'aidanai-todo-v18';
+const CACHE_NAME = 'aidanai-todo-v19';
 const CACHE_PREFIX = 'aidanai-todo-';
-const urlsToCache = ['./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+const urlsToCache = ['./index.html','./manifest.json','./icon-192-bonsai-v19.png','./icon-512-bonsai-v19.png','./bonsai-central-v19.png'];
 // v18: la cita solo se ve con la cruz plegada; desplegada se oculta
 // v17: cita visible abajo (centrado fijado sin animación)
 // v16: una sola aplicación con la paleta de Cuentas y bugs eliminados
