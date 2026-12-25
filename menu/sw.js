@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-menu-v27'; // Subimos la versión para forzar la actualización
+const CACHE_NAME = 'aidanai-menu-v28'; // Subimos la versión para forzar la actualización
 const urlsToCache = [
   './',
   './index.html',
