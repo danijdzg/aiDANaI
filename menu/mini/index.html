@@ -1077,7 +1077,7 @@
         }
 
         /* ══ MINI v3 · VERSIÓN ARRIBA A LA DERECHA E ICONO CUADRADO ══ */
-        /* Versión visible (la misma que la caché de sw.js: aidanai-menu-mini-v10) */
+        /* Versión visible (la misma que la caché de sw.js: aidanai-menu-mini-v11) */
         .app-version{
             position:fixed; top:calc(8px + env(safe-area-inset-top)); right:12px; z-index:4;
             font-size:11px; font-weight:700; letter-spacing:1px; line-height:1;
@@ -1095,6 +1095,9 @@
         .fab-button{
             display:flex; align-items:center; justify-content:center;
             border-radius:24%;
+            /* v11: doble toque sin zoom, solo en este botón */
+            touch-action:manipulation;
+            -webkit-tap-highlight-color:transparent;
         }
         .fab-button__img{
             width:84%; height:84%; border-radius:20%;
@@ -1406,7 +1409,7 @@
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-hidden="true">v10</div>
+    <div class="app-version" aria-hidden="true">v11</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="icon-512-mini.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -2052,7 +2055,32 @@
 
         const toggleMenu = () => state.menuOpen ? closeMenu() : openMenu();
 
-        elements.fabButton.addEventListener('click', toggleMenu);
+        // v11: doble toque (o doble clic) en el icono central abre el Menú
+        // principal, como en Todo v14. Un toque sigue abriendo/cerrando la
+        // cruz al instante, sin esperar. Si hay ramas abiertas dentro, se
+        // avisa antes de salir y cancelar deja al usuario en la mini.
+        let ultimoToqueCentral = 0;
+        const salirAlMenu = () => {
+            const abiertas = Object.keys(appFrames)
+                .map(id => CONFIG.ITEM_NAMES[id] || id);
+            if (abiertas.length && !window.confirm(
+                'Al salir al Menú se cerrarán ' + abiertas.join(', ') +
+                ' abiertas dentro de Mini y podrías perder cambios sin guardar.' +
+                '\n\n¿Salir al Menú igualmente?')) {
+                return;
+            }
+            window.location.href = '../';
+        };
+        elements.fabButton.addEventListener('click', () => {
+            const ahora = Date.now();
+            if (ahora - ultimoToqueCentral <= 400) {
+                ultimoToqueCentral = 0;
+                salirAlMenu();
+                return;
+            }
+            ultimoToqueCentral = ahora;
+            toggleMenu();
+        });
         elements.closeBtn.addEventListener('click', closeMenu);
         elements.closeOverlay.addEventListener('click', closeMenu);
         elements.fabHint.addEventListener('animationend', () => { elements.fabHint.style.display = 'none'; });
