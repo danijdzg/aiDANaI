@@ -1,6 +1,7 @@
-const CACHE_NAME = 'aidanai-todo-v12';
+const CACHE_NAME = 'aidanai-todo-v13';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./','./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+// v13: pastillas de la raíz apiladas en flujo sin solapes (ajuste medido de la cruz), burbuja de rama más pequeña y discreta (38px) y pulido profesional.
 // v12: cerrar ramas de verdad (✕ Cerrar en burbuja, ✕ Cerrar todo en raíz) y arranque siempre en el menú al reabrir.
 // v11: ayuda pormenorizada para Norma dentro de la raíz (botón ? Ayuda).
 // v10: manifest solo «any» para que Android añada margen y no recorte
