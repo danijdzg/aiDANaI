@@ -1,6 +1,7 @@
-const CACHE_NAME = 'aidanai-todo-v16';
+const CACHE_NAME = 'aidanai-todo-v17';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./index.html','./manifest.json','./icon-192-mini.png','./icon-512-mini.png'];
+// v17: cita visible abajo (centrado fijado sin animación)
 // v16: una sola aplicación con la paleta de Cuentas y bugs eliminados
 // (doble sesión con Ctrl-clic, recarga sin conexión, rama 404, inert,
 // postMessage solo de la rama actual, burbuja, doble toque, atajo bajo
