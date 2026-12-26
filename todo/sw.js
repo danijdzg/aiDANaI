@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-todo-v3-2-20261226';
+const CACHE_NAME = 'aidanai-todo-V3-3-20261226';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./index.html','./manifest.json','./icon-192-bonsai-v19.png','./icon-512-bonsai-v19.png','./bonsai-central-v20.png'];
 // v21: precache sin caché HTTP (cache:'reload' + put, nunca se
@@ -23,7 +23,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith('http')) return;
   const url = new URL(e.request.url);
   const scope = new URL('./', self.location.href).pathname;
-  // Solo la raíz Todo en uno va a caché; las 4 apps y los datos, a la red
+  // Solo la raíz aiDANaI va a caché; las 4 apps y los datos, a la red
   if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return;
   const esRaiz = url.pathname === scope || url.pathname === scope + 'index.html';
   const clave = esRaiz ? new URL('./index.html', self.location.href).href : e.request;
