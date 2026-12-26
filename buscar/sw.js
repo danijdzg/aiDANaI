@@ -1,5 +1,5 @@
 // sw.js — aiDANaI-Agenda (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-V3-2-20261226';
+const CACHE_NAME = 'aidanai-agenda-3-3-20261226';
 const CACHE_URLS = [
     './',
     './index.html',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', e => {
         url.includes('login.microsoft.com')
     ) return;
 
-    // V3.2: al abrir la Agenda (navegación) manda la red, para que una
+    // 3.3: al abrir la Agenda (navegación) manda la red, para que una
     // versión nueva llegue a la primera y no se sirva la copia vieja;
     // sin conexión se usa la copia guardada. El resto, copia primero.
     if (e.request.mode === 'navigate') {
@@ -75,6 +75,22 @@ self.addEventListener('fetch', e => {
 
 self.addEventListener('notificationclick', e => {
     e.notification.close();
+    const datos = e.notification.data || {};
+    // 3.3 · Posponer: «En 1 hora» / «Mañana» sin abrir la Agenda si ya está abierta
+    if (e.action === 'posponer-1h' || e.action === 'posponer-manana') {
+        e.waitUntil(
+            clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
+                const msg = { tipo: 'agenda-posponer', accion: e.action,
+                    clave: datos.clave || '', titulo: datos.titulo || '', cuerpo: datos.cuerpo || '' };
+                if (lista.length) { lista.forEach(c => c.postMessage(msg)); return; }
+                if (clients.openWindow) {
+                    const q = new URLSearchParams({ posponer: e.action, clave: msg.clave, titulo: msg.titulo, cuerpo: msg.cuerpo });
+                    return clients.openWindow('./?' + q.toString());
+                }
+            })
+        );
+        return;
+    }
     e.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
             for (const c of lista) if ('focus' in c) return c.focus();

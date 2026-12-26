@@ -580,16 +580,6 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
 }
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none !important;transition:none !important}}
 
-/* ===== v17 · Compartir con aiDANaI ===== */
-#btn-compartir-aidanai{width:100%;margin-top:10px;padding:11px 14px;border-radius:14px;
-  background:rgba(0,184,255,.12);border:1px solid rgba(0,184,255,.45);color:#fff;
-  font-size:15px;font-weight:900;letter-spacing:.2px;box-shadow:0 4px 16px rgba(0,184,255,.18);
-  transition:transform .15s,background .2s}
-#btn-avisos{width:100%;margin-top:10px;padding:11px 14px;border-radius:14px;
-  background:rgba(0,184,255,.12);border:1px solid rgba(0,184,255,.45);color:#fff;
-  font-size:15px;font-weight:900;letter-spacing:.2px;box-shadow:0 4px 16px rgba(0,184,255,.18);
-  transition:transform .15s,background .2s}
-#btn-compartir-aidanai:active{transform:scale(.98);background:rgba(0,184,255,.22)}
 
 /* ===== V3.1 · Interruptor «Todo el día» / «Completada» robusto =====
    Toda la fila es la zona de toque (antes solo el interruptor de
@@ -639,6 +629,16 @@ main[data-vista="proximos"] .lista{flex:none}
 #toast{display:flex;align-items:center;gap:14px}
 #toast.visible{pointer-events:auto}
 #toast button{color:#39ff14;font-weight:900;font-size:15px;padding:6px 2px;flex:none}
+/* ===== 3.3 · Pantalla limpia, frase, vencidas ===== */
+#creador-frase{display:none;margin-top:10px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:10px}
+#creador-frase.abierto{display:block}
+#creador-frase input{width:100%;box-sizing:border-box;background:#111;border:1px solid rgba(255,255,255,.22);border-radius:12px;padding:12px 14px;color:#fff;outline:none}
+#frase-entendido{font-size:13px;line-height:1.45;color:#c7c7ce;margin:8px 4px}
+#btn-crear-frase{width:100%;padding:11px 14px;border-radius:14px;background:rgba(57,255,20,.14);border:1px solid rgba(57,255,20,.5);color:#fff;font-size:15px;font-weight:900}
+.tarea.vencida{border:1px solid rgba(255,69,58,.65);box-shadow:inset 4px 0 0 #ff453a}
+.tarea.vencida .meta{color:#ff6961;font-weight:800}
+.btn-manana{flex:none;background:rgba(255,69,58,.16);border:1px solid rgba(255,69,58,.55);color:#fff;border-radius:12px;padding:9px 11px;font-weight:900;font-size:13px}
+h2.vencidas-titulo{color:#ff6961}
 </style>
 </head>
 <body>
@@ -649,12 +649,14 @@ main[data-vista="proximos"] .lista{flex:none}
     <img class="brand-tree" src="./favicon.ico" alt="" aria-hidden="true">
     <h1 id="titulo"></h1>
     <button class="iconbtn" id="btn-nube" title="Conectar con OneDrive" aria-label="OneDrive">☁️</button>
+    <button class="iconbtn" id="btn-frase" title="Crear escribiendo una frase" aria-label="Crear escribiendo una frase">✍️</button>
+    <button class="iconbtn" id="btn-avisos-mini" title="Avisos" aria-label="Activar o probar avisos">🔔</button>
     <button class="iconbtn" id="btn-buscar" title="Buscar" aria-label="Buscar eventos y tareas">🔍</button>
     <button class="iconbtn" id="btn-nuevo" title="Nuevo evento" aria-label="Nuevo evento">＋</button>
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión V3.2">V3.2</span>
+    <span id="version" aria-label="Versión 3.3">3.3</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -675,10 +677,8 @@ main[data-vista="proximos"] .lista{flex:none}
     <button data-filtro="Ambos"><span class="estrella-ambos" aria-hidden="true">★</span> Ambos</button>
   </div>
   <div id="buscador"><input type="search" id="input-busqueda" placeholder="Buscar evento o tarea…" aria-label="Buscar evento o tarea" autocomplete="off"><div id="resultados-busqueda"></div></div>
-  <button id="btn-compartir-aidanai" type="button">📋 Compartir con aiDANaI</button>
+  <div id="creador-frase"><input type="text" id="input-frase" placeholder="Ej.: mañana 10:00 dentista" aria-label="Crear evento escribiendo una frase" autocomplete="off"><p id="frase-entendido"></p><button id="btn-crear-frase" type="button">Revisar y crear</button></div>
   <button id="btn-conectar-onedrive" type="button" style="display:none">☁️ Conectar con OneDrive</button>
-  <button id="btn-avisos" type="button">🔔 Activar avisos</button>
-  <p id="nota-avisos" style="display:none;font-size:12px;line-height:1.45;color:#c7c7ce;margin:6px 4px 0">Los avisos suenan con la Agenda abierta o en segundo plano. Si la cierras del todo, Android puede no avisar: no hay servidor de avisos. Las tareas avisan a las 9:00 del día de su fecha.</p>
 </header>
 
 <main id="contenido"></main>
@@ -1142,18 +1142,31 @@ function listaDia(iso, titulo){
 const ORDEN_PRIO = { alta:0, media:1, baja:2 };
 const COLOR_PRIO = { alta:"#ff453a", media:"#ffcc00", baja:"#8e8e93" };
 function tarjetaTarea(t){
+  const vencida = !t.completada && t.fecha && t.fecha < hoyISO();
   const meta = [];
+  if (vencida) meta.push("⚠️ Vencida");
   if (t.fecha) meta.push("📅 " + fechaLarga(t.fecha));
   meta.push("Prioridad " + (t.prioridad || "media"));
   if (t.etiqueta) meta.push(esc(t.etiqueta));
-  return `<div class="tarea ${t.completada ? "completada" : ""}" data-tarea="${esc(t.id)}" role="button" tabindex="0">
+  return `<div class="tarea ${t.completada ? "completada" : ""} ${vencida ? "vencida" : ""}" data-tarea="${esc(t.id)}" role="button" tabindex="0">
     <button class="check" data-toggle-tarea="${esc(t.id)}" aria-label="${t.completada ? "Marcar pendiente" : "Marcar completada"}">${t.completada ? "✓" : ""}</button>
     <span class="cuerpo">
       <span class="titulo"><span class="prio" style="background:${COLOR_PRIO[t.prioridad] || COLOR_PRIO.media};color:${COLOR_PRIO[t.prioridad] || COLOR_PRIO.media}"></span>${esc(t.titulo || "(Sin título)")}</span>${badgeUsuario(t.usuario)}
       <span class="meta" style="display:block">${meta.join(" · ")}</span>
       ${t.notas ? `<span class="notas" style="display:block">${esc(t.notas)}</span>` : ""}
     </span>
+    ${vencida ? `<button class="btn-manana" data-manana-tarea="${esc(t.id)}" aria-label="Pasar a mañana">→ Mañana</button>` : ""}
   </div>`;
+}
+async function pasarTareaAManana(id){
+  const t = tareas.find(x => x.id === id); if (!t) return;
+  t.fecha = aISO(sumarDias(deISO(hoyISO()), 1));
+  t.updatedAt = new Date().toISOString();
+  render(); publicarResumenHoy(); await guardarLocal(); marcarPendiente();
+  toast("Tarea pasada a mañana ✓");
+}
+function enlazarManana(c){
+  c.querySelectorAll("[data-manana-tarea]").forEach(b => b.onclick = e => { e.stopPropagation(); pasarTareaAManana(b.dataset.mananaTarea); });
 }
 function renderTareas(c){
   $("titulo").innerHTML = "Tareas";
@@ -1162,9 +1175,11 @@ function renderTareas(c){
     (ORDEN_PRIO[a.prioridad] ?? 1) - (ORDEN_PRIO[b.prioridad] ?? 1) ||
     String(a.fecha || "9999-99-99").localeCompare(String(b.fecha || "9999-99-99")) ||
     String(a.titulo || "").localeCompare(String(b.titulo || ""));
-  const pendientes = visibles.filter(t => !t.completada).sort(orden);
+  const vencidas = visibles.filter(t => !t.completada && t.fecha && t.fecha < hoyISO()).sort(orden);
+  const pendientes = visibles.filter(t => !t.completada && !(t.fecha && t.fecha < hoyISO())).sort(orden);
   const completadas = visibles.filter(t => t.completada).sort(orden);
   c.innerHTML =
+    (vencidas.length ? `<div class="lista"><h2 class="vencidas-titulo">⚠️ Vencidas (${vencidas.length})</h2>` + vencidas.map(tarjetaTarea).join("") + `</div>` : "") +
     `<div class="lista"><h2>Pendientes (${pendientes.length})</h2>` +
     (pendientes.length ? pendientes.map(tarjetaTarea).join("") : `<div class="tarjeta vacio">Sin tareas pendientes 🎉</div>`) + `</div>` +
     `<div class="lista"><h2>Completadas (${completadas.length})</h2>` +
@@ -1178,6 +1193,7 @@ function renderTareas(c){
     render(); publicarResumenHoy(); await guardarLocal(); marcarPendiente();
   });
   c.querySelectorAll("[data-tarea]").forEach(el => el.onclick = () => abrirEditorTarea(el.dataset.tarea));
+  enlazarManana(c);
 }
 
 function enlazarTarjetas(c){
@@ -1191,6 +1207,7 @@ function enlazarTarjetas(c){
     t.updatedAt = new Date().toISOString();
     render(); publicarResumenHoy(); await guardarLocal(); marcarPendiente();
   });
+  enlazarManana(c);
 }
 function renderProximos(c){
   $("titulo").innerHTML = "Próximos";
@@ -1572,7 +1589,9 @@ $("btn-duplicar").onclick = () => {
    new Notification() no funciona; hay que usar showNotification).
    Con la app cerrada del todo Android puede no avisar. */
 async function mostrarAviso(titulo, cuerpo, clave){
-  const opciones = { body: cuerpo, tag: clave, icon: "./favicon.ico", badge: "./favicon.ico", vibrate: [200, 100, 200] };
+  const opciones = { body: cuerpo, tag: clave, icon: "./favicon.ico", badge: "./favicon.ico", vibrate: [200, 100, 200],
+    actions: [{ action: "posponer-1h", title: "En 1 hora" }, { action: "posponer-manana", title: "Mañana" }],
+    data: { clave, titulo, cuerpo } };
   try {
     if ("serviceWorker" in navigator){
       const reg = await navigator.serviceWorker.ready;
@@ -1582,13 +1601,41 @@ async function mostrarAviso(titulo, cuerpo, clave){
   try { new Notification(titulo, opciones); return true; } catch(e){ return false; }
 }
 function refrescarBotonAvisos(){
-  const b = $("btn-avisos"); if (!b) return;
-  if (!("Notification" in window)){ b.textContent = "🔕 Avisos no disponibles en este navegador"; b.disabled = true; return; }
-  if (Notification.permission === "granted") b.textContent = "🔔 Avisos activados · tocar para probar";
-  else if (Notification.permission === "denied") b.textContent = "🔕 Avisos bloqueados · actívalos en Ajustes de Android";
-  else b.textContent = "🔔 Activar avisos";
-  const nota = $("nota-avisos"); if (nota) nota.style.display = "block";
+  const b = $("btn-avisos-mini"); if (!b) return;
+  if (!("Notification" in window)){ b.textContent = "🔕"; b.title = "Avisos no disponibles"; b.disabled = true; return; }
+  if (Notification.permission === "granted"){ b.textContent = "🔔"; b.title = "Avisos activados · tocar para probar"; }
+  else if (Notification.permission === "denied"){ b.textContent = "🔕"; b.title = "Avisos bloqueados en Ajustes de Android"; }
+  else { b.textContent = "🔔"; b.title = "Activar avisos"; }
 }
+/* 3.3 · Posponer avisos: se guarda en el móvil cuándo volver a avisar */
+function leerPospuestos(){ try { return JSON.parse(localStorage.getItem("agenda_pospuestos") || "{}"); } catch(e){ return {}; } }
+function guardarPospuesto(clave, titulo, cuerpo, cuando){
+  const pos = leerPospuestos();
+  pos[clave] = { titulo, cuerpo, cuando };
+  try { localStorage.setItem("agenda_pospuestos", JSON.stringify(pos)); } catch(e){}
+  try {
+    const av = JSON.parse(localStorage.getItem("agenda_avisados") || "{}");
+    delete av[clave]; localStorage.setItem("agenda_avisados", JSON.stringify(av));
+  } catch(e){}
+  toast(cuando - Date.now() > 2 * 3600000 ? "Aviso pospuesto a mañana 9:00 ✓" : "Aviso pospuesto 1 hora ✓");
+}
+function aplicarPosponer(clave, titulo, cuerpo, accion){
+  if (!clave) return;
+  const cuando = accion === "posponer-manana"
+    ? (() => { const d = sumarDias(deISO(hoyISO()), 1); d.setHours(9,0,0,0); return d.getTime(); })()
+    : Date.now() + 3600000;
+  guardarPospuesto(clave, titulo || "Agenda", cuerpo || "", cuando);
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => {
+  const d = e.data || {};
+  if (d.tipo === "agenda-posponer") aplicarPosponer(d.clave, d.titulo, d.cuerpo, d.accion);
+});
+(function posponerDesdeURL(){
+  try {
+    const q = new URLSearchParams(location.search);
+    if (q.get("posponer")) aplicarPosponer(q.get("clave"), q.get("titulo"), q.get("cuerpo"), q.get("posponer"));
+  } catch(e){}
+})();
 async function activarAvisos(){
   if (!("Notification" in window)){ toast("Este navegador no admite avisos"); return; }
   let permiso = Notification.permission;
@@ -1611,7 +1658,17 @@ function comprobarAvisos(){
   let avisados = {};
   try { avisados = JSON.parse(localStorage.getItem("agenda_avisados") || "{}"); } catch(e){}
   let cambio = false;
+  const pospuestos = leerPospuestos();
+  for (const clave in pospuestos){
+    const pos = pospuestos[clave];
+    if (pos && ahora.getTime() >= pos.cuando){
+      delete pospuestos[clave];
+      try { localStorage.setItem("agenda_pospuestos", JSON.stringify(pospuestos)); } catch(e){}
+      mostrarAviso(pos.titulo, pos.cuerpo, clave + ":pos" + pos.cuando);
+    }
+  }
   const disparar = (clave, momento, titulo, cuerpo) => {
+    if (pospuestos[clave] && pospuestos[clave].cuando > ahora.getTime()) return;
     if (!avisados[clave] && ahora >= momento && ahora - momento < 2 * 3600000){
       avisados[clave] = Date.now(); cambio = true;
       mostrarAviso(titulo, cuerpo, clave);
@@ -2274,119 +2331,76 @@ async function subirNube(tk, esReintento412){
 
 /* ---------------- Estado y cola de guardado ---------------- */
 
-/* ---------------- Compartir con aiDANaI (v17) ----------------
-   Genera un resumen en texto de eventos (próximos 30 días) y tareas
-   para pegarlo en el chat. Solo lee los datos ya cargados en la app:
-   no toca el Excel, la sincronización ni ningún dato guardado. */
-const REPETIR_TXT = { diaria:"cada día", semanal:"cada semana", mensual:"cada mes", anual:"cada año" };
-function avisoTxt(v){
-  if (v === "" || v === null || v === undefined) return "";
-  const n = Number(v);
-  if (!Number.isFinite(n)) return "";
-  if (n === 0) return "aviso en el momento";
-  if (n === 60) return "aviso 1 hora antes";
-  if (n === 1440) return "aviso 1 día antes";
-  if (n % 1440 === 0) return "aviso " + (n / 1440) + " días antes";
-  if (n % 60 === 0) return "aviso " + (n / 60) + " horas antes";
-  return "aviso " + n + " min antes";
-}
-function resumenParaAiDANaI(){
-  const hoy = hoyISO();
-  const hasta = aISO(sumarDias(deISO(hoy), 30));
-  const ahora = new Date();
-  const lineas = [];
-  lineas.push("📅 Agenda Dani y Norma — resumen para aiDANaI");
-  lineas.push("Generado el " + fechaLarga(hoy) + " a las " + pad(ahora.getHours()) + ":" + pad(ahora.getMinutes()));
-  lineas.push("");
-  lineas.push("EVENTOS (próximos 30 días, del " + fechaLarga(hoy) + " al " + fechaLarga(hasta) + ")");
-  // Todos los usuarios, sea cual sea el filtro que se esté viendo
-  const filtroAntes = filtroUsuario;
-  filtroUsuario = "todos";
-  let occ = [];
-  try { occ = ocurrencias(hoy, hasta); } finally { filtroUsuario = filtroAntes; }
-  if (!occ.length){
-    lineas.push("- Sin eventos en los próximos 30 días.");
-  } else {
-    let fechaActual = "";
-    for (const o of occ){
-      if (o.fecha !== fechaActual){ fechaActual = o.fecha; lineas.push(fechaLarga(o.fecha) + ":"); }
-      const ev = o.ev;
-      const partes = [horaTxt(ev), ev.titulo || "(Sin título)", normalizarUsuario(ev.usuario)];
-      if (ev.repetir && REPETIR_TXT[ev.repetir]) partes.push("se repite " + REPETIR_TXT[ev.repetir]);
-      const av = avisoTxt(ev.avisoMin);
-      if (av) partes.push(av);
-      if (ev.notas) partes.push("Notas: " + String(ev.notas).replace(/\s+/g, " ").trim());
-      lineas.push("- " + partes.join(" · "));
-    }
+/* ---------------- 3.3 · Crear escribiendo una frase ---------------- */
+function interpretarFrase(texto){
+  let resto = " " + String(texto || "").trim() + " ";
+  const plano = () => sinAcentos(resto);
+  let fecha = null, todoDia = false, hora = "";
+  const quitar = (re) => { const m = plano().match(re); if (!m) return null;
+    resto = resto.slice(0, m.index) + " " + resto.slice(m.index + m[0].length); return m; };
+  if (quitar(/\btodo el dia\b/)) todoDia = true;
+  let m;
+  if (quitar(/\bpasado manana\b/)) fecha = sumarDias(deISO(hoyISO()), 2);
+  else if (quitar(/\bmanana\b/)) fecha = sumarDias(deISO(hoyISO()), 1);
+  else if (quitar(/\bhoy\b/)) fecha = deISO(hoyISO());
+  if (!fecha && (m = quitar(/\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/))){
+    const nombres = ["lunes","martes","miercoles","jueves","viernes","sabado","domingo"];
+    const objetivo = nombres.indexOf(m[1]);
+    const hoyD = deISO(hoyISO());
+    let diff = (objetivo - ((hoyD.getDay() + 6) % 7) + 7) % 7;
+    if (diff === 0) diff = 7;
+    fecha = sumarDias(hoyD, diff);
   }
-  const ordenTarea = (a,b) =>
-    String(a.fecha || "9999-99-99").localeCompare(String(b.fecha || "9999-99-99")) ||
-    (ORDEN_PRIO[a.prioridad] ?? 1) - (ORDEN_PRIO[b.prioridad] ?? 1) ||
-    String(a.titulo || "").localeCompare(String(b.titulo || ""));
-  const lineaTarea = (t, marca) => {
-    const partes = [t.titulo || "(Sin título)", normalizarUsuario(t.usuario)];
-    if (t.fecha) partes.push(fechaLarga(t.fecha));
-    if (t.prioridad) partes.push("prioridad " + t.prioridad);
-    if (t.etiqueta) partes.push(String(t.etiqueta));
-    if (t.notas) partes.push("Notas: " + String(t.notas).replace(/\s+/g, " ").trim());
-    return marca + " " + partes.join(" · ");
-  };
-  const vivas = tareas.filter(t => !t.deletedAt);
-  const pendientes = vivas.filter(t => !t.completada).sort(ordenTarea);
-  lineas.push("");
-  lineas.push("TAREAS PENDIENTES (" + pendientes.length + ")");
-  if (!pendientes.length) lineas.push("- Sin tareas pendientes.");
-  else pendientes.forEach(t => lineas.push(lineaTarea(t, "☐")));
-  // Hechas recientes (últimos 30 días según su última edición), máximo 20
-  const limiteHechas = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const hechas = vivas.filter(t => t.completada &&
-      (!t.updatedAt || Date.parse(t.updatedAt) >= limiteHechas))
-    .sort((a,b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
-    .slice(0, 20);
-  lineas.push("");
-  lineas.push("TAREAS HECHAS RECIENTES (" + hechas.length + ")");
-  if (!hechas.length) lineas.push("- Ninguna en los últimos 30 días.");
-  else hechas.forEach(t => lineas.push(lineaTarea(t, "☑")));
-  return lineas.join("\n");
-}
-async function copiarTexto(texto){
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText){
-      await navigator.clipboard.writeText(texto);
-      return true;
-    }
-  } catch(e){ /* se prueba la vía antigua */ }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = texto;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed"; ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select(); ta.setSelectionRange(0, texto.length);
-    const ok = document.execCommand("copy");
-    ta.remove();
-    return ok;
-  } catch(e){ return false; }
-}
-$("btn-avisos").onclick = activarAvisos;
-refrescarBotonAvisos();
-$("btn-compartir-aidanai").onclick = async () => {
-  const texto = resumenParaAiDANaI();
-  const copiado = await copiarTexto(texto);
-  if (navigator.share){
-    try {
-      await navigator.share({ title: "Agenda Dani y Norma", text: texto });
-      toast(copiado ? "Resumen copiado. Pégamelo en el chat 📋" : "Resumen compartido 📋");
-      return;
-    } catch(e){
-      if (e && e.name === "AbortError"){
-        toast(copiado ? "Resumen copiado. Pégamelo en el chat 📋" : "No se compartió el resumen");
-        return;
-      }
-    }
+  if (!fecha && (m = quitar(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))){
+    const anio = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : new Date().getFullYear();
+    fecha = new Date(anio, Number(m[2]) - 1, Number(m[1]));
   }
-  toast(copiado ? "Resumen copiado. Pégamelo en el chat 📋" : "No se pudo copiar el resumen");
+  if (!fecha && (m = quitar(/\b(\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/))){
+    fecha = new Date(new Date().getFullYear(), MESES.indexOf(m[2]), Number(m[1]));
+    if (aISO(fecha) < hoyISO()) fecha = new Date(fecha.getFullYear() + 1, fecha.getMonth(), fecha.getDate());
+  }
+  if (!todoDia && (m = quitar(/\b(?:a las\s*)?(\d{1,2})[:h](\d{2})?\b/))){
+    const h = Number(m[1]), min = Number(m[2] || 0);
+    if (h < 24 && min < 60) hora = pad(h) + ":" + pad(min);
+  }
+  const titulo = resto.replace(/\s+/g, " ").trim().replace(/^./, c => c.toUpperCase());
+  return { titulo, fecha: aISO(fecha || deISO(hoyISO())), todoDia, hora };
+}
+function pintarFrase(){
+  const caja = $("frase-entendido");
+  const texto = $("input-frase").value.trim();
+  if (!texto){ caja.textContent = "Escribe por ejemplo «mañana 10:00 dentista» o «viernes todo el día cumpleaños mamá»."; return null; }
+  const r = interpretarFrase(texto);
+  caja.textContent = "He entendido: " + (r.titulo || "(sin título)") + " · " + fechaLarga(r.fecha) +
+    (r.todoDia ? " · Todo el día" : (r.hora ? " · " + r.hora : " · sin hora (10:00 por defecto)")) +
+    ". Al tocar Revisar y crear lo verás en el formulario antes de guardar.";
+  return r;
+}
+$("btn-frase").onclick = () => {
+  const caja = $("creador-frase");
+  caja.classList.toggle("abierto");
+  if (caja.classList.contains("abierto")){ pintarFrase(); setTimeout(() => $("input-frase").focus(), 60); }
 };
+$("input-frase").addEventListener("input", pintarFrase);
+$("btn-crear-frase").onclick = () => {
+  const r = pintarFrase();
+  if (!r || !r.titulo){ toast("Escribe qué quieres crear, por ejemplo «mañana 10:00 dentista»"); return; }
+  $("creador-frase").classList.remove("abierto");
+  abrirEditor(null);
+  $("f-titulo").value = r.titulo;
+  $("f-fecha").value = r.fecha;
+  $("f-tododia").checked = r.todoDia;
+  if (r.hora){
+    $("f-inicio").value = r.hora;
+    const [h, min] = r.hora.split(":").map(Number);
+    const fin = new Date(2000, 0, 1, h, min + 60);
+    $("f-fin").value = pad(fin.getHours()) + ":" + pad(fin.getMinutes());
+  }
+  refrescarTodoDia();
+  toast("Revisa y toca Añadir para guardar");
+};
+$("btn-avisos-mini").onclick = activarAvisos;
+refrescarBotonAvisos();
 
 function pintarEstado(clase, texto){
   $("estado").className = clase || "";
