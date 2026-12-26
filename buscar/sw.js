@@ -1,5 +1,5 @@
 // sw.js — aiDANaI-Agenda (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-V3-0-20261226';
+const CACHE_NAME = 'aidanai-agenda-V3-1-20261226';
 const CACHE_URLS = [
     './',
     './index.html',
@@ -41,6 +41,23 @@ self.addEventListener('fetch', e => {
         url.includes('login.microsoft.com')
     ) return;
 
+    // V3.1: al abrir la Agenda (navegación) manda la red, para que una
+    // versión nueva llegue a la primera y no se sirva la copia vieja;
+    // sin conexión se usa la copia guardada. El resto, copia primero.
+    if (e.request.mode === 'navigate') {
+        e.respondWith(
+            fetch(e.request).then(res => {
+                if (res && res.status === 200) {
+                    const copia = res.clone();
+                    caches.open(CACHE_NAME).then(c => c.put('./index.html', copia));
+                }
+                return res;
+            }).catch(() =>
+                caches.match('./index.html').then(r => r || new Response('Sin conexión', { status: 503 }))
+            )
+        );
+        return;
+    }
     e.respondWith(
         caches.match(e.request).then(cached => {
             const red = fetch(e.request).then(res => {
@@ -49,12 +66,7 @@ self.addEventListener('fetch', e => {
                     caches.open(CACHE_NAME).then(c => c.put(e.request, copia));
                 }
                 return res;
-            }).catch(() => {
-                if (e.request.mode === 'navigate') {
-                    return caches.match('./index.html').then(r => r || new Response('Sin conexión', { status: 503 }));
-                }
-                return new Response('Sin conexión', { status: 503 });
-            });
+            }).catch(() => new Response('Sin conexión', { status: 503 }));
             return cached || red;
         })
     );

@@ -591,6 +591,31 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   transition:transform .15s,background .2s}
 #btn-compartir-aidanai:active{transform:scale(.98);background:rgba(0,184,255,.22)}
 
+/* ===== V3.1 · Interruptor «Todo el día» / «Completada» robusto =====
+   Toda la fila es la zona de toque (antes solo el interruptor de
+   51×31px, fácil de fallar dentro de aiDANaI). El checkbox ya no
+   recibe el toque directamente: lo cambia el clic de la fila, una
+   sola vez, sin dobles cambios. Estado Sí/No siempre visible. */
+.fila-switch{cursor:pointer;min-height:58px;touch-action:manipulation;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.fila-switch:active{background:rgba(255,255,255,.05)}
+.fila-switch .fila-txt{flex:1;color:var(--blue);font-size:12px;font-weight:800;
+  text-transform:uppercase;letter-spacing:1px}
+.fila-switch .switch{width:58px;height:34px}
+.fila-switch .switch input{pointer-events:none}
+.fila-switch .switch .pista{pointer-events:none;border-radius:34px}
+.fila-switch .switch .pista:before{width:30px;height:30px}
+.fila-switch .switch input:checked + .pista:before{transform:translateX(24px)}
+.estado-switch{font-weight:900;color:var(--muted);min-width:28px;text-align:right;font-size:15px}
+.fila-switch.activa .estado-switch{color:var(--green)}
+.fila-switch:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+/* Botón visible para conectar/reconectar con OneDrive (V3.1) */
+#btn-conectar-onedrive{width:100%;margin-top:10px;padding:11px 14px;border-radius:14px;
+  background:rgba(57,255,20,.12);border:1px solid rgba(57,255,20,.5);color:#fff;
+  font-size:15px;font-weight:900;letter-spacing:.2px;box-shadow:0 4px 16px rgba(57,255,20,.16);
+  transition:transform .15s,background .2s}
+#btn-conectar-onedrive:active{transform:scale(.98);background:rgba(57,255,20,.22)}
+
 </style>
 </head>
 <body>
@@ -605,7 +630,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión V3.0">V3.0</span>
+    <span id="version" aria-label="Versión V3.1">V3.1</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -625,6 +650,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
     <button data-filtro="Ambos"><span class="estrella-ambos" aria-hidden="true">★</span> Ambos</button>
   </div>
   <button id="btn-compartir-aidanai" type="button">📋 Compartir con aiDANaI</button>
+  <button id="btn-conectar-onedrive" type="button" style="display:none">☁️ Conectar con OneDrive</button>
   <button id="btn-avisos" type="button">🔔 Activar avisos</button>
   <p id="nota-avisos" style="display:none;font-size:12px;line-height:1.45;color:#c7c7ce;margin:6px 4px 0">Los avisos suenan con la Agenda abierta o en segundo plano. Si la cierras del todo, Android puede no avisar: no hay servidor de avisos. Las tareas avisan a las 9:00 del día de su fecha.</p>
 </header>
@@ -653,8 +679,10 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
     <div class="fila"><textarea id="f-notas" placeholder="Notas" rows="1"></textarea></div>
   </div>
   <div class="grupo">
-    <div class="fila"><label for="f-tododia">Todo el día</label>
-      <span class="switch"><input type="checkbox" id="f-tododia"><span class="pista"></span></span>
+    <div class="fila fila-switch" id="fila-tododia" role="switch" aria-checked="false" tabindex="0" aria-label="Todo el día">
+      <span class="fila-txt">Todo el día</span>
+      <span class="estado-switch" id="estado-tododia">No</span>
+      <span class="switch"><input type="checkbox" id="f-tododia" tabindex="-1" aria-hidden="true"><span class="pista"></span></span>
     </div>
     <div class="fila"><label for="f-fecha">Fecha</label><input type="date" id="f-fecha"></div>
     <div class="fila" id="fila-inicio"><label for="f-inicio">Empieza</label><input type="time" id="f-inicio"></div>
@@ -713,8 +741,10 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
         <option value="Ambos">★ Ambos</option>
       </select>
     </div>
-    <div class="fila"><label for="t-completada">Completada</label>
-      <span class="switch"><input type="checkbox" id="t-completada"><span class="pista"></span></span>
+    <div class="fila fila-switch" id="fila-completada" role="switch" aria-checked="false" tabindex="0" aria-label="Completada">
+      <span class="fila-txt">Completada</span>
+      <span class="estado-switch" id="estado-completada">No</span>
+      <span class="switch"><input type="checkbox" id="t-completada" tabindex="-1" aria-hidden="true"><span class="pista"></span></span>
     </div>
   </div>
   <button id="btn-borrar-tarea">Eliminar tarea</button>
@@ -1147,12 +1177,39 @@ function pintarColores(){
     `<button type="button" data-color="${c}" class="${c === colorSel ? "sel" : ""}" style="background:${c}" aria-label="Color ${c}"></button>`).join("");
   $("f-colores").querySelectorAll("button").forEach(b => b.onclick = () => { colorSel = b.dataset.color; pintarColores(); });
 }
+function pintarFilaSwitch(filaId, estadoId, marcado){
+  const fila = $(filaId);
+  fila.classList.toggle("activa", !!marcado);
+  fila.setAttribute("aria-checked", marcado ? "true" : "false");
+  $(estadoId).textContent = marcado ? "Sí" : "No";
+}
 function refrescarTodoDia(){
   const td = $("f-tododia").checked;
   $("fila-inicio").style.display = td ? "none" : "";
   $("fila-fin").style.display = td ? "none" : "";
+  pintarFilaSwitch("fila-tododia", "estado-tododia", td);
+}
+function refrescarCompletada(){
+  pintarFilaSwitch("fila-completada", "estado-completada", $("t-completada").checked);
+}
+/* V3.1: tocar en cualquier punto de la fila cambia el interruptor,
+   una sola vez. El checkbox lleva pointer-events:none, así que no
+   hay doble cambio aunque el toque caiga sobre el propio icono. */
+function conectarFilaSwitch(filaId, inputId){
+  const fila = $(filaId), input = $(inputId);
+  const alternar = () => {
+    input.checked = !input.checked;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  fila.addEventListener("click", alternar);
+  fila.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " "){ e.preventDefault(); alternar(); }
+  });
 }
 $("f-tododia").onchange = refrescarTodoDia;
+$("t-completada").onchange = refrescarCompletada;
+conectarFilaSwitch("fila-tododia", "f-tododia");
+conectarFilaSwitch("fila-completada", "t-completada");
 function abrirEditor(id){
   editandoId = id || null;
   const ev = id ? eventos.find(e => e.id === id) : null;
@@ -1196,6 +1253,7 @@ function abrirEditorTarea(id){
   $("t-usuario").value = t ? normalizarUsuario(t.usuario)
     : normalizarUsuario(localStorage.getItem("agenda_usuario_defecto") || (filtroUsuario === "todos" ? "Ambos" : filtroUsuario));
   $("t-completada").checked = t ? !!t.completada : false;
+  refrescarCompletada();
   $("velo").classList.add("abierto"); $("hoja-tarea").classList.add("abierta");
   if (!t) setTimeout(() => $("t-titulo").focus(), 300);
 }
@@ -1279,7 +1337,7 @@ $("btn-borrar").onclick = async () => {
   await guardarLocal(); marcarPendiente();
   toast("Evento eliminado");
 };
-/* ---------------- Avisos V3.0 ----------------
+/* ---------------- Avisos V3.0/V3.1 ----------------
    Sin servidor push: aviso local vía service worker (en Android
    new Notification() no funciona; hay que usar showNotification).
    Con la app cerrada del todo Android puede no avisar. */
@@ -1857,13 +1915,54 @@ function fusionar(locales, nube){
 
 /* ---------------- Microsoft / OneDrive ---------------- */
 let msalApp = null, tokenCache = { valor: null, caduca: 0 }, tokenEnCurso = null;
+/* V3.1 · Conexión con Microsoft como en Cuentas: silenciosa al abrir;
+   si hay que entrar y la ventana emergente se bloquea, se entra en
+   esta misma ventana (redirect). Dentro de aiDANaI (iframe) la página
+   de Microsoft no puede mostrarse ni abrir emergente
+   (block_nested_popups): se abre la Agenda a pantalla completa y
+   allí conecta sola por redirect. Sin tocar Azure ni el Excel. */
+function enIframe(){
+  try { return window.self !== window.top; } catch(e){ return true; }
+}
+function esErrorPopup(e){
+  return /popup|nested|window|blocked|empty_window/i
+    .test(String((e && (e.errorCode || e.message)) || e || ""));
+}
+function errorNavegando(mensaje){
+  const e = new Error(mensaje);
+  e.codigo = "NAVEGANDO_A_MICROSOFT";
+  return e;
+}
 async function asegurarMsal(){
   if (msalApp) return msalApp;
   await cargarScript(CDN.msal);
   msalApp = new msal.PublicClientApplication(MSAL_CONFIG);
-  await msalApp.handleRedirectPromise().catch(() => {});
-  cuenta = msalApp.getAllAccounts()[0] || null;
+  try {
+    const resp = await msalApp.handleRedirectPromise();
+    if (resp && resp.account) cuenta = resp.account;
+  } catch(e){}
+  if (!cuenta) cuenta = msalApp.getAllAccounts()[0] || null;
   return msalApp;
+}
+async function conectarInteractivo(app){
+  if (enIframe()){
+    try { localStorage.setItem("agenda_conectar_al_abrir", String(Date.now())); } catch(e){}
+    pintarEstado("sync", "Abriendo la Agenda a pantalla completa para conectar…");
+    toast("Abriendo la Agenda a pantalla completa para conectar con OneDrive…");
+    window.top.location.href = REDIRECT_URI + "?volver=todo";
+    throw errorNavegando("Abriendo la Agenda a pantalla completa para conectar…");
+  }
+  try {
+    return cuenta
+      ? await app.acquireTokenPopup({ scopes: SCOPES, account: cuenta })
+      : await app.loginPopup({ scopes: SCOPES, prompt: "select_account" });
+  } catch(e){
+    if (!esErrorPopup(e)) throw e;   // p. ej. Dani canceló: no forzar redirect
+    pintarEstado("sync", "Conectando con Microsoft en esta misma ventana…");
+    toast("Conectando con Microsoft en esta misma ventana…");
+    await app.loginRedirect({ scopes: SCOPES, prompt: "select_account" });
+    throw errorNavegando("Redirigiendo a Microsoft…");
+  }
 }
 async function token(interactivo){
   if (tokenCache.valor && Date.now() < tokenCache.caduca - 60000) return tokenCache.valor;
@@ -1878,8 +1977,8 @@ async function token(interactivo){
     }
     if (!r){
       if (!interactivo) throw new Error("Sin sesión");
-      r = await app.acquireTokenPopup({ scopes: SCOPES });
-      cuenta = r.account;
+      r = await conectarInteractivo(app);   // puede navegar a Microsoft/pantalla completa
+      cuenta = r.account || cuenta;
     }
     tokenCache = { valor: r.accessToken, caduca: r.expiresOn ? r.expiresOn.getTime() : Date.now() + 3000000 };
     return r.accessToken;
@@ -2064,6 +2163,11 @@ function pintarEstado(clase, texto){
   $("estado-txt").textContent = texto;
   $("btn-salir").style.display = cuenta ? "inline" : "none";
   $("btn-nube").title = cuenta ? "Sincronizar con OneDrive" : "Conectar con OneDrive";
+  const bc = $("btn-conectar-onedrive");
+  if (bc){
+    bc.style.display = (!cuenta || clase === "err") ? "block" : "none";
+    bc.textContent = cuenta ? "☁️ Reconectar con OneDrive" : "☁️ Conectar con OneDrive";
+  }
 }
 function estadoBase(){
   if (!cuenta) pintarEstado("", "Local · toca ☁️ para conectar OneDrive");
@@ -2106,6 +2210,27 @@ function detalleError(e){
   const limpio = limpiarMensaje(msg);
   return limpio || "error desconocido";
 }
+/* Motivo en español llano para Dani; el código técnico solo queda
+   guardado para diagnóstico, nunca en pantalla (V3.1). */
+function mensajeClaro(e){
+  const codigo = String((e && (e.errorCode || e.codigo)) || "");
+  const texto = String((e && e.message) || e || "");
+  if (codigo === "NAVEGANDO_A_MICROSOFT") return texto;
+  if (/block_nested_popups|popup|nested/i.test(codigo + " " + texto))
+    return "el móvil bloqueó la ventana de Microsoft; toca «☁️ Conectar con OneDrive» y te conecto en esta misma ventana";
+  if (/user_cancelled|cancelled|canceled/i.test(codigo + " " + texto))
+    return "has cancelado el inicio de sesión de Microsoft";
+  if (/interaction_required|login_required|consent_required|sin sesión|no hay ninguna sesión/i.test(codigo + " " + texto))
+    return "la sesión de Microsoft caducó; toca «☁️ Conectar con OneDrive» para volver a entrar";
+  if (!navigator.onLine || /failed to fetch|network|load failed/i.test(texto))
+    return "sin conexión a internet; sigues con tu copia del móvil";
+  if (e && (e.codigo === "EXCEL_LECTURA" || e.codigo === "EXCEL_ESCRITURA"))
+    return limpiarMensaje(texto);
+  const http = texto.match(/\b([45]\d\d)\b/);
+  if (http && /respondió|fallida|conflicto/i.test(texto))
+    return "OneDrive respondió " + http[1] + "; se reintentará";
+  return "no se pudo completar; se reintentará";
+}
 /* Guarda el último error para diagnóstico, sin datos sensibles */
 function registrarError(e, fase){
   const detalle = detalleError(e);
@@ -2139,11 +2264,11 @@ async function sincronizar(){
       pintarEstado("err", "⚠️ No subido: quedaría vacío");
       toast("⚠️ No se subió a OneDrive: la agenda quedaría vacía. Tus datos de la nube están a salvo");
     } else {
-      const detalle = registrarError(e, "sincronizar");
+      registrarError(e, "sincronizar");
       pintarEstado("err", navigator.onLine
-        ? "Error al sincronizar: " + detalle + " · se reintentará"
+        ? "Error al sincronizar: " + mensajeClaro(e)
         : "Sin conexión · pendiente de subir");
-      if (navigator.onLine) toast("Error al sincronizar: " + detalle);
+      if (navigator.onLine) toast("Error al sincronizar: " + mensajeClaro(e));
     }
     return false;
   } finally {
@@ -2215,7 +2340,8 @@ async function actualizarSuaveAgenda(motivo){
     if (!navigator.onLine || /failed to fetch|network|load failed/i.test(String(e && e.message || e)))
       pintarEstado("pend", "Sin conexión · sigues con tu copia");
     else
-      pintarEstado("err", "No se pudo actualizar: " + registrarError(e, "actualizar-suave") + " · sigues con tu copia");
+      registrarError(e, "actualizar-suave");
+      pintarEstado("err", "No se pudo actualizar: " + mensajeClaro(e) + " · sigues con tu copia");
   } finally {
     actualizandoSuave = false;
     if (otraVez){ otraVez = false; sincronizar(); }  // subida pedida durante la descarga: ahora sí
@@ -2256,10 +2382,11 @@ async function conectarYSincronizar(){
              : "Conectada, pero no se pudo guardar en OneDrive: " + (ultimoErrorSync || "error desconocido"));
     ejecutarAccionPendiente();   // ya hay sesión: seguir a la acción de entrada, una sola vez
   } catch(e){
+    if (e && e.codigo === "NAVEGANDO_A_MICROSOFT") return;   // ya va a Microsoft/pantalla completa
     console.warn(e);
-    const detalle = registrarError(e, "conectar");
-    pintarEstado("err", "No se pudo conectar: " + detalle);
-    toast("No se pudo conectar con Microsoft: " + detalle);
+    registrarError(e, "conectar");
+    pintarEstado("err", "No se pudo conectar: " + mensajeClaro(e));
+    toast("No se pudo conectar con Microsoft: " + mensajeClaro(e));
   }
 }
 $("btn-nube").onclick = async () => {
@@ -2267,10 +2394,11 @@ $("btn-nube").onclick = async () => {
   await sincronizar();
   ejecutarAccionPendiente();   // por si conectar falló tras crear la sesión y la acción seguía pendiente
 };
+$("btn-conectar-onedrive").onclick = () => conectarYSincronizar();
 $("btn-salir").onclick = async () => {
   try {
     const app = await asegurarMsal();
-    if (cuenta) await app.logoutPopup({ account: cuenta }).catch(() => {});
+    if (cuenta && !enIframe()) await app.logoutPopup({ account: cuenta }).catch(() => {});
   } catch(e){}
   cuenta = null; tokenCache = { valor: null, caduca: 0 }; guardarEtag(null);
   estadoBase(); toast("Sesión cerrada · sigues en local");
@@ -2292,7 +2420,16 @@ document.addEventListener("visibilitychange", () => {
   // Si ya había sesión Microsoft, recuperar en silencio y sincronizar
   try {
     await asegurarMsal();
-    if (cuenta){
+    // V3.1: venimos de aiDANaI para conectar a pantalla completa
+    let conectarAlAbrir = false;
+    try {
+      const marca = Number(localStorage.getItem("agenda_conectar_al_abrir") || 0);
+      if (marca && Date.now() - marca < 10 * 60 * 1000 && !enIframe()) conectarAlAbrir = true;
+      localStorage.removeItem("agenda_conectar_al_abrir");
+    } catch(e){}
+    if (!cuenta && conectarAlAbrir){
+      await conectarYSincronizar();   // redirect en esta misma ventana; al volver, sesión recogida arriba
+    } else if (cuenta){
       estadoBase();
       const tk = await token(false);
       const buffer = await descargarNube(tk);
@@ -2306,7 +2443,7 @@ document.addEventListener("visibilitychange", () => {
     }
   } catch(e){
     /* con sesión pero fallo al descargar: mostrar el código, no un falso «Guardado ✓» */
-    if (cuenta) pintarEstado("err", "Error al sincronizar: " + registrarError(e, "arranque") + " · se reintentará");
+    if (cuenta){ registrarError(e, "arranque"); pintarEstado("err", "Error al sincronizar: " + mensajeClaro(e)); }
     else estadoBase();
   }
   // Con sesión ya recuperada, abrir el nuevo evento pedido en la URL.
