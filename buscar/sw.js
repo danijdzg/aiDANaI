@@ -1,5 +1,5 @@
 // sw.js — aiDANaI-Agenda (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-V3-1-20261226';
+const CACHE_NAME = 'aidanai-agenda-V3-2-20261226';
 const CACHE_URLS = [
     './',
     './index.html',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', e => {
         url.includes('login.microsoft.com')
     ) return;
 
-    // V3.1: al abrir la Agenda (navegación) manda la red, para que una
+    // V3.2: al abrir la Agenda (navegación) manda la red, para que una
     // versión nueva llegue a la primera y no se sirva la copia vieja;
     // sin conexión se usa la copia guardada. El resto, copia primero.
     if (e.request.mode === 'navigate') {
