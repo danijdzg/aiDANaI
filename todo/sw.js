@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-todo-v3-1-20261226';
+const CACHE_NAME = 'aidanai-todo-v3-2-20261226';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./index.html','./manifest.json','./icon-192-bonsai-v19.png','./icon-512-bonsai-v19.png','./bonsai-central-v20.png'];
 // v21: precache sin caché HTTP (cache:'reload' + put, nunca se
