@@ -133,9 +133,9 @@ main{padding:8px 12px 20px;max-width:900px;margin:0 auto}
 .fila textarea{text-align:left;resize:vertical;min-height:22px}
 .fila input[type=date],.fila input[type=time]{border:none;background:var(--card2);border-radius:8px;padding:6px 8px}
 .fila select{border:none;background:none;outline:none;text-align:right;color:var(--muted);max-width:55%}
-.switch{position:relative;width:51px;height:31px;flex:none}
-.switch input{opacity:0;width:0;height:0}
-.switch .pista{position:absolute;inset:0;background:var(--card2);border-radius:31px;transition:.2s}
+.switch{position:relative;width:51px;height:31px;flex:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:2}
+.switch .pista{pointer-events:none;position:absolute;inset:0;background:var(--card2);border-radius:31px;transition:.2s}
 .switch .pista:before{content:"";position:absolute;width:27px;height:27px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.2s;box-shadow:0 2px 5px rgba(0,0,0,.25)}
 .switch input:checked + .pista{background:var(--green)}
 .switch input:checked + .pista:before{transform:translateX(20px)}
@@ -585,6 +585,10 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   background:rgba(0,184,255,.12);border:1px solid rgba(0,184,255,.45);color:#fff;
   font-size:15px;font-weight:900;letter-spacing:.2px;box-shadow:0 4px 16px rgba(0,184,255,.18);
   transition:transform .15s,background .2s}
+#btn-avisos{width:100%;margin-top:10px;padding:11px 14px;border-radius:14px;
+  background:rgba(0,184,255,.12);border:1px solid rgba(0,184,255,.45);color:#fff;
+  font-size:15px;font-weight:900;letter-spacing:.2px;box-shadow:0 4px 16px rgba(0,184,255,.18);
+  transition:transform .15s,background .2s}
 #btn-compartir-aidanai:active{transform:scale(.98);background:rgba(0,184,255,.22)}
 
 </style>
@@ -601,7 +605,7 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
   </div>
   <div id="estado"><span class="punto"></span><span id="estado-txt">Local</span>
     <button id="btn-salir">Cerrar sesión</button>
-    <span id="version" aria-label="Versión 22">v22</span>
+    <span id="version" aria-label="Versión V3.0">V3.0</span>
   </div>
   <div class="navrow">
     <button class="flecha" id="btn-antes" aria-label="Anterior">‹</button>
@@ -621,6 +625,8 @@ h1 .anio{color:var(--blue);-webkit-text-fill-color:var(--blue);font-weight:800}
     <button data-filtro="Ambos"><span class="estrella-ambos" aria-hidden="true">★</span> Ambos</button>
   </div>
   <button id="btn-compartir-aidanai" type="button">📋 Compartir con aiDANaI</button>
+  <button id="btn-avisos" type="button">🔔 Activar avisos</button>
+  <p id="nota-avisos" style="display:none;font-size:12px;line-height:1.45;color:#c7c7ce;margin:6px 4px 0">Los avisos suenan con la Agenda abierta o en segundo plano. Si la cierras del todo, Android puede no avisar: no hay servidor de avisos. Las tareas avisan a las 9:00 del día de su fecha.</p>
 </header>
 
 <main id="contenido"></main>
@@ -1261,7 +1267,7 @@ $("btn-guardar").onclick = async () => {
   }
   try { localStorage.setItem("agenda_usuario_defecto", datos.usuario); } catch(e){}
   diaSel = fecha; cursor = deISO(fecha);
-  cerrarEditor(); render(); publicarResumenHoy();
+  cerrarEditor(); render(); publicarResumenHoy(); comprobarAvisos();
   await guardarLocal(); marcarPendiente();
 };
 $("btn-borrar").onclick = async () => {
@@ -1273,14 +1279,56 @@ $("btn-borrar").onclick = async () => {
   await guardarLocal(); marcarPendiente();
   toast("Evento eliminado");
 };
-/* ---------------- Avisos (con la app abierta) ---------------- */
+/* ---------------- Avisos V3.0 ----------------
+   Sin servidor push: aviso local vía service worker (en Android
+   new Notification() no funciona; hay que usar showNotification).
+   Con la app cerrada del todo Android puede no avisar. */
+async function mostrarAviso(titulo, cuerpo, clave){
+  const opciones = { body: cuerpo, tag: clave, icon: "./favicon.ico", badge: "./favicon.ico", vibrate: [200, 100, 200] };
+  try {
+    if ("serviceWorker" in navigator){
+      const reg = await navigator.serviceWorker.ready;
+      if (reg && reg.showNotification){ await reg.showNotification(titulo, opciones); return true; }
+    }
+  } catch(e){}
+  try { new Notification(titulo, opciones); return true; } catch(e){ return false; }
+}
+function refrescarBotonAvisos(){
+  const b = $("btn-avisos"); if (!b) return;
+  if (!("Notification" in window)){ b.textContent = "🔕 Avisos no disponibles en este navegador"; b.disabled = true; return; }
+  if (Notification.permission === "granted") b.textContent = "🔔 Avisos activados · tocar para probar";
+  else if (Notification.permission === "denied") b.textContent = "🔕 Avisos bloqueados · actívalos en Ajustes de Android";
+  else b.textContent = "🔔 Activar avisos";
+  const nota = $("nota-avisos"); if (nota) nota.style.display = "block";
+}
+async function activarAvisos(){
+  if (!("Notification" in window)){ toast("Este navegador no admite avisos"); return; }
+  let permiso = Notification.permission;
+  if (permiso === "default"){
+    try { permiso = await Notification.requestPermission(); } catch(e){}
+  }
+  refrescarBotonAvisos();
+  if (permiso === "granted"){
+    await mostrarAviso("🔔 Avisos de Agenda activados", "Te avisaré de tus eventos y tareas. Prueba: crea un evento dentro de 2 minutos con aviso «En el momento».", "agenda-prueba-" + Date.now());
+    comprobarAvisos();
+  } else if (permiso === "denied"){
+    toast("Avisos bloqueados: Ajustes de Android → Aplicaciones → Agenda/Chrome → Notificaciones");
+  }
+}
 function comprobarAvisos(){
+  refrescarBotonAvisos();
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   const ahora = new Date();
   const desde = aISO(sumarDias(ahora, -1)), hasta = aISO(sumarDias(ahora, 2));
   let avisados = {};
   try { avisados = JSON.parse(localStorage.getItem("agenda_avisados") || "{}"); } catch(e){}
   let cambio = false;
+  const disparar = (clave, momento, titulo, cuerpo) => {
+    if (!avisados[clave] && ahora >= momento && ahora - momento < 2 * 3600000){
+      avisados[clave] = Date.now(); cambio = true;
+      mostrarAviso(titulo, cuerpo, clave);
+    }
+  };
   for (const o of ocurrencias(desde, hasta)){
     const ev = o.ev;
     if (ev.avisoMin === null || ev.avisoMin === undefined) continue;
@@ -1290,16 +1338,15 @@ function comprobarAvisos(){
       base.setHours(h, m, 0, 0);
     } else base.setHours(9, 0, 0, 0);
     const momento = new Date(base.getTime() - ev.avisoMin * 60000);
-    const clave = ev.id + "@" + o.fecha;
-    if (!avisados[clave] && ahora >= momento && ahora - momento < 5 * 60000){
-      avisados[clave] = Date.now(); cambio = true;
-      try {
-        new Notification("🗓️ " + (ev.titulo || "Evento"), {
-          body: fechaLarga(o.fecha) + (ev.todoDia ? "" : " · " + (ev.inicio || "")),
-          tag: clave
-        });
-      } catch(e){}
-    }
+    disparar(ev.id + "@" + o.fecha, momento, "🗓️ " + (ev.titulo || "Evento"),
+      fechaLarga(o.fecha) + (ev.todoDia ? " · Todo el día" : " · " + (ev.inicio || "")));
+  }
+  // Tareas: sin campo de aviso en el Excel compartido; aviso local a las 9:00 de su fecha
+  for (const t of (typeof tareas !== "undefined" ? tareas : [])){
+    if (!t || t.completada || t.deletedAt || !t.fecha) continue;
+    const base = deISO(t.fecha); if (!base || isNaN(base)) continue;
+    base.setHours(9, 0, 0, 0);
+    disparar("tarea:" + t.id + "@" + t.fecha, base, "✅ " + (t.titulo || "Tarea"), "Tarea para hoy · " + fechaLarga(t.fecha));
   }
   if (cambio){
     const limite = Date.now() - 7 * 86400000;
@@ -1307,7 +1354,7 @@ function comprobarAvisos(){
     try { localStorage.setItem("agenda_avisados", JSON.stringify(avisados)); } catch(e){}
   }
 }
-setInterval(comprobarAvisos, 60000);
+setInterval(comprobarAvisos, 30000);
 
 /* ---------------- Excel (SheetJS bajo demanda) ---------------- */
 const scriptsCargados = {};
@@ -1992,6 +2039,8 @@ async function copiarTexto(texto){
     return ok;
   } catch(e){ return false; }
 }
+$("btn-avisos").onclick = activarAvisos;
+refrescarBotonAvisos();
 $("btn-compartir-aidanai").onclick = async () => {
   const texto = resumenParaAiDANaI();
   const copiado = await copiarTexto(texto);

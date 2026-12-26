@@ -1,5 +1,5 @@
 // sw.js — aiDANaI-Agenda (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-v22';
+const CACHE_NAME = 'aidanai-agenda-V3-0-20261226';
 const CACHE_URLS = [
     './',
     './index.html',
@@ -56,6 +56,17 @@ self.addEventListener('fetch', e => {
                 return new Response('Sin conexión', { status: 503 });
             });
             return cached || red;
+        })
+    );
+});
+
+
+self.addEventListener('notificationclick', e => {
+    e.notification.close();
+    e.waitUntil(
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
+            for (const c of lista) if ('focus' in c) return c.focus();
+            if (clients.openWindow) return clients.openWindow('./');
         })
     );
 });
