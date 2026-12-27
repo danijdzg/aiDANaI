@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="format-detection" content="telephone=no">
@@ -400,7 +400,6 @@ body {
         text-shadow: 0 0 10px rgba(255,255,255,0.3);
         text-align: right; 
     }
-    .price-usd { font-size: 0.85rem; color: var(--secondary-text); text-align: right; margin-top: 2px; }
 
     .status-dot { width: 8px; height: 8px; border-radius: 50%; background-color: var(--secondary-text); transition: 0.3s; }
     .status-dot.online { background-color: var(--neon-cyan); box-shadow: 0 0 8px var(--neon-cyan); }
@@ -465,7 +464,7 @@ body {
                     <svg class="hidden" id="icon-sound-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
                 </button>
                                
-                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700">v5</span></div>
+                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700">v6</span></div>
                 
                 <div id="clock" class="embedded-ui tabular-nums">0:00:00</div>
                 
@@ -695,9 +694,14 @@ body {
             });
 
             document.addEventListener('keydown', (e) => {
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                if (!document.getElementById('view-calculator').classList.contains('active')) return;
+                const destino = e.target;
+                if (destino && (destino.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(destino.tagName))) return;
                 // AGREGADO EL MAPEO DE PARÉNTESIS FÍSICOS AL BOTÓN COMPUESTO INTELIGENTE
                 const keyMap = { 'Enter': 'Enter', 'Backspace': 'Backspace', 'Delete': 'AC', 'Escape': 'AC', '+': '+', '-': '-', '*': '*', '/': '/', '.': ',', ',': ',', '%': '%', '(': '()', ')': '()' };
-                if (e.key >= '0' && e.key <= '9') { 
+                if (e.key >= '0' && e.key <= '9') {
+                    e.preventDefault();
                     this.triggerKeyVisual(e.key); 
                     this.playKeySound(e.key); 
                     this.processKey(e.key); 
@@ -736,7 +740,7 @@ body {
             if(navigator.vibrate) navigator.vibrate(key === 'Enter' ? 15 : 5);
             
             if (key === 'AC') this.clearAll();
-            else if (key === 'Backspace') { this.expr = this.expr.toString().slice(0, -1); this.render(); }
+            else if (key === 'Backspace') { this.expr = this.expr.toString().slice(0, -1); this.fresh = !this.expr; this.render(); }
             else if (key === 'Enter') { this.calculate(); } 
             else if (key === '%') { this.handlePercent(); }
             else if (key === '()') { this.handleParentheses(); } // INTERCEPTOR DEL BOTÓN COMPUESTO
@@ -756,43 +760,51 @@ body {
             const openCount = (this.expr.match(/\(/g) || []).length;
             const closeCount = (this.expr.match(/\)/g) || []).length;
 
+            if (lastChar === '.') return;
             // Si hay paréntesis abiertos pendientes y el último carácter es un número o cierre, añade cierre )
             if (openCount > closeCount && !"+-*/(".includes(lastChar) && lastChar !== "") {
                 this.expr += ')';
+            } else if (/[0-9)]/.test(lastChar)) {
+                this.expr += '*(';
             } else {
-                // En cualquier otro caso (inicio, tras operador, etc), abre un nuevo bloque (
                 this.expr += '(';
             }
             this.render();
         },
 
         handlePercent() {
-            if (!this.expr) return;
-            let match = this.expr.match(/([+\-*/]?)([^+\-*/]+)$/);
-            if (!match) return;
-            let operator = match[1] || '';
-            let lastNum = match[2];
-            if (!lastNum) return;
-            let numVal = parseFloat(lastNum);
-            if (isNaN(numVal)) return;
-
-            if (operator === '') {
-                this.expr = String(numVal / 100);
-            } else {
-                let leftMatch = this.expr.match(/^(.+?)([+\-*/])[^+\-*/]+$/);
-                if (leftMatch) {
-                    let leftExpr = leftMatch[1];
-                    let leftVal = this.safeEval(leftExpr);
-                    if (!isNaN(leftVal)) {
-                        let percentVal = leftVal * (numVal / 100);
-                        this.expr = leftExpr + operator + percentVal;
-                    } else {
-                        this.expr = this.expr.slice(0, -lastNum.length) + (numVal / 100);
-                    }
-                } else {
-                    this.expr = this.expr.slice(0, -lastNum.length) + (numVal / 100);
-                }
+            if (!this.expr || /[+\-*/(.]$/.test(this.expr)) return;
+            const plain = (n) => {
+                if (!isFinite(n)) return null;
+                const t = String(n);
+                if (!/[eE]/.test(t)) return t;
+                return n.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+            };
+            if (this.expr.endsWith(')')) {
+                try {
+                    const v = plain(this.safeEval(this.expr) / 100);
+                    if (v !== null) { this.expr = v; this.fresh = false; this.render(); }
+                } catch(e) {}
+                return;
             }
+            const match = this.expr.match(/^(.*?)([+\-*/])?(-?\d+(?:\.\d*)?)$/);
+            if (!match) return;
+            const leftExpr = match[1] || '';
+            const operator = match[2] || '';
+            const numVal = parseFloat(match[3]);
+            if (!isFinite(numVal)) return;
+            let replacement;
+            if ((operator === '+' || operator === '-') && leftExpr) {
+                try {
+                    const leftVal = this.safeEval(leftExpr);
+                    replacement = plain(Math.abs(leftVal) * (numVal / 100));
+                } catch(e) { replacement = plain(numVal / 100); }
+            } else {
+                replacement = plain(numVal / 100);
+            }
+            if (replacement === null) return;
+            this.expr = leftExpr + operator + replacement;
+            this.fresh = false;
             this.render();
         },
 
@@ -813,13 +825,20 @@ body {
             const last = this.expr.slice(-1);
             const isOp = "+-*/".includes(k);
             const lastIsOp = "+-*/".includes(last);
+            if (isOp && (!this.expr || last === '(')) return;
+            if (last === ')' && (/[0-9]/.test(k) || k === '.')) {
+                this.expr += '*' + (k === '.' ? '0.' : k);
+                this.render();
+                return;
+            }
+            if (k === '.' && last === ')') return;
 
             if (isOp && lastIsOp) {
                 this.expr = this.expr.slice(0, -1) + k;
             } 
             else if (k === '.') {
                 const parts = this.expr.split(/[\+\-\*\/]/); 
-                if (!parts[parts.length-1].includes('.')) this.expr += k;
+                if (!parts[parts.length-1].includes('.') && !/[eE]/.test(parts[parts.length-1])) this.expr += k;
             } 
             else {
                 this.expr += k; 
@@ -839,6 +858,13 @@ body {
                 skipSp();
                 let start = pos;
                 while (pos < s.length && ((s[pos] >= '0' && s[pos] <= '9') || s[pos] === '.')) pos++;
+                if (pos < s.length && (s[pos] === 'e' || s[pos] === 'E')) {
+                    let q = pos + 1;
+                    if (s[q] === '+' || s[q] === '-') q++;
+                    const expStart = q;
+                    while (q < s.length && s[q] >= '0' && s[q] <= '9') q++;
+                    if (q > expStart) pos = q;
+                }
                 if (pos === start) throw new Error('Número esperado en posición ' + pos);
                 return parseFloat(s.slice(start, pos));
             };
@@ -910,6 +936,13 @@ body {
                     while (i < expr.length && ((expr[i] >= '0' && expr[i] <= '9') || expr[i] === '.')) {
                         numStr += expr[i++];
                     }
+                    if (i < expr.length && (expr[i] === 'e' || expr[i] === 'E')) {
+                        let q = i + 1;
+                        if (expr[q] === '+' || expr[q] === '-') q++;
+                        const expStart = q;
+                        while (q < expr.length && expr[q] >= '0' && expr[q] <= '9') q++;
+                        if (q > expStart) { numStr += expr.slice(i, q); i = q; }
+                    }
                     if (numStr) tokens.push({ type: 'num', val: numStr });
                 }
             }
@@ -919,7 +952,7 @@ body {
         calculate() {
             if(!this.expr) return;
             try {
-                let clean = this.expr.replace(/[^0-9+\-*/().]/g, '');
+                let clean = this.expr.replace(/[^0-9+\-*/().eE]/g, '');
                 let res = this.safeEval(clean);
                 if(!isFinite(res) || isNaN(res)) throw new Error("Err");
                 res = parseFloat(res.toPrecision(12));
@@ -958,7 +991,9 @@ body {
                     } else {
                         const num = parseFloat(raw);
                         if (!isNaN(num)) {
-                            if (raw.includes('.')) {
+                            if (/[eE]/.test(raw)) {
+                                html += num.toLocaleString('es-ES', { maximumFractionDigits: 10 });
+                            } else if (raw.includes('.')) {
                                 const [intPart, decPart] = raw.split('.');
                                 const formattedInt = parseInt(intPart || '0').toLocaleString('es-ES');
                                 html += (num < 0 && !intPart ? '-' : '') + formattedInt + ',' + decPart;
@@ -1047,6 +1082,10 @@ body {
             this.renderHistory(); 
         },
 
+        escapeHtml(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        },
+
         renderHistory() {
             const list = document.getElementById('history-list');
             const header = document.getElementById('history-header');
@@ -1066,13 +1105,13 @@ body {
                     <li class="tape-row">
                         <div class="tape-line-main">
                             <span class="hist-del" onclick="App.deleteHistoryItem(${originalIndex}); event.stopPropagation();" title="Eliminar del rollo">×</span>
-                            <span class="hist-expr" onclick="App.handleHistoryClick(${originalIndex}, 'expr')" title="Insertar fragmento">${prettyExpr}</span> 
+                            <span class="hist-expr" onclick="App.handleHistoryClick(${originalIndex}, 'expr')" title="Insertar fragmento">${this.escapeHtml(prettyExpr)}</span> 
                             <span class="tape-equal">=</span> 
                             <span class="hist-res" onclick="App.handleHistoryClick(${originalIndex}, 'res')" title="Insertar valor">${resF}</span>
                         </div>
                         <div class="tape-line-sub">
                             <span class="hist-label ${noteClass}" onclick="App.editLabel(${originalIndex}); event.stopPropagation();" title="Editar nota contable">
-                                📝 ${noteText}
+                                📝 ${this.escapeHtml(noteText)}
                             </span>
                             <span class="hist-running-total" title="Saldo Acumulado en Cinta">∑ ${runF}</span>
                         </div>
@@ -1147,6 +1186,8 @@ body {
         },
 
         clearHistory() {
+            if (!this.state.history.length) return;
+            if (!confirm('¿Borrar toda la cinta de cálculos?')) return;
             this.state.history = [];
             this.saveState();
             this.renderHistory();
@@ -1166,7 +1207,20 @@ body {
             `;
         },
 
+        async fetchWithTimeout(url, ms = 10000) {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+            try { return await fetch(url, ctrl ? { signal: ctrl.signal } : undefined); }
+            finally { if (timer) clearTimeout(timer); }
+        },
+
         async fetchPrices() {
+            if (this._fetchPricesPromise) return this._fetchPricesPromise;
+            this._fetchPricesPromise = this._fetchPricesInner().finally(() => { this._fetchPricesPromise = null; });
+            return this._fetchPricesPromise;
+        },
+
+        async _fetchPricesInner() {
             const timeText = document.getElementById('time-text');
             const statusDot = document.querySelector('#timestamp .status-dot');
             
@@ -1183,9 +1237,10 @@ body {
                 if(timeText) timeText.innerText = 'Actualizando...';
                 if(statusDot) statusDot.className = 'status-dot'; 
                 
-                const res = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur,usd&include_24hr_change=true');
+                const res = await this.fetchWithTimeout('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur&include_24hr_change=true');
                 if(!res.ok) throw new Error(`HTTP ${res.status}`);
                 const d = await res.json();
+                if (!d || !d.bitcoin || !Number.isFinite(Number(d.bitcoin.eur))) throw new Error('Precio no válido');
                 
                 this.state.cryptoCache = d;
                 this.state.lastFetchTime = Date.now();
@@ -1210,7 +1265,7 @@ body {
 
         updateStatusUI(status) {
             const ts = document.getElementById('timestamp');
-            const time = new Date(this.state.lastFetchTime || Date.now()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            const time = new Date(this.state.lastFetchTime || Date.now()).toLocaleTimeString('es-ES', {hour: '2-digit', minute:'2-digit'});
             if (status === 'online') {
                 ts.innerHTML = `<span class="status-dot online"></span> Act. ${time}`;
             } else if (status === 'cached' || status === 'offline-cached') {
@@ -1222,9 +1277,9 @@ body {
             const container = document.getElementById('crypto-list-container');
             const fmt = (v, c) => new Intl.NumberFormat('es-ES', {style:'currency', currency:c}).format(v);
             
-            const data = d['bitcoin'];
-            if(!data) return;
-            const change = data.eur_24h_change;
+            const data = d && d['bitcoin'];
+            if(!data || !Number.isFinite(Number(data.eur))) return;
+            const change = Number.isFinite(Number(data.eur_24h_change)) ? Number(data.eur_24h_change) : 0;
             const changeClass = change >= 0 ? 'change-positive' : 'change-negative';
             const changeSign = change >= 0 ? '+' : '';
 
@@ -1240,8 +1295,7 @@ body {
                         </div>
                     </div>
                     <div class="price-container">
-                        <p class="price-eur tabular-nums">${fmt(data.eur, 'EUR')}</p>
-                        <p class="price-usd tabular-nums">${fmt(data.usd, 'USD')}</p>
+                        <p class="price-eur tabular-nums">${fmt(Number(data.eur), 'EUR')}</p>
                     </div>
                 </div>
             `;
@@ -1288,13 +1342,19 @@ body {
         },
         
         async updateChartData(days) {
+            const dias = ['1','7','30','365'].includes(String(days)) ? String(days) : '30';
+            const token = (this._chartToken = (this._chartToken || 0) + 1);
             try {
                 await this.initInlineChart();
-                if (!this.chart) return;
-                const res = await fetch(`https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=eur&days=${days}`);
+                if (!this.chart || token !== this._chartToken) return;
+                const res = await this.fetchWithTimeout(`https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=eur&days=${dias}`);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
                 const data = await res.json();
-                if(this.chart) {
-                    this.chart.updateSeries([{ name: 'Precio', data: data.prices }]);
+                const prices = Array.isArray(data && data.prices)
+                    ? data.prices.filter(p => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+                    : [];
+                if (this.chart && token === this._chartToken && prices.length) {
+                    this.chart.updateSeries([{ name: 'Precio', data: prices }]);
                 }
             } catch(e) {}
         },
@@ -1312,9 +1372,32 @@ body {
             else { off.classList.replace('shown', 'hidden'); on.classList.replace('hidden', 'shown'); }
         },
         showToast(msg) { const t = document.getElementById('toast'); t.innerText=msg; t.className='toast show'; setTimeout(()=>t.className='toast',3000); },
-        saveState() { localStorage.setItem('aidanaiUltimateFusion', JSON.stringify(this.state)); },
-        loadState() { try { const s = JSON.parse(localStorage.getItem('aidanaiUltimateFusion')); if(s) this.state = {...this.state, ...s}; } catch(e) {} },
-        startClocks() { setInterval(() => { const s = new Date().toLocaleTimeString(); document.querySelectorAll('#clock, #clock-crypto').forEach(e => e.innerText = s); }, 1000); }
+        saveState() { try { localStorage.setItem('aidanaiUltimateFusion', JSON.stringify(this.state)); } catch(e) {} },
+        loadState() {
+            try {
+                const s = JSON.parse(localStorage.getItem('aidanaiUltimateFusion'));
+                if (!s || typeof s !== 'object') return;
+                this.state.muted = !!s.muted;
+                this.state.history = Array.isArray(s.history) ? s.history.filter(item =>
+                    item && typeof item.expr === 'string' && Number.isFinite(Number(item.res))
+                ).slice(0, 50).map(item => ({
+                    expr: item.expr,
+                    res: Number(item.res),
+                    label: typeof item.label === 'string' ? item.label : '',
+                    runTot: Number.isFinite(Number(item.runTot)) ? Number(item.runTot) : Number(item.res)
+                })) : [];
+                const btc = s.cryptoCache && s.cryptoCache.bitcoin;
+                this.state.cryptoCache = (btc && Number.isFinite(Number(btc.eur)))
+                    ? { bitcoin: { eur: Number(btc.eur), eur_24h_change: Number.isFinite(Number(btc.eur_24h_change)) ? Number(btc.eur_24h_change) : 0 } }
+                    : null;
+                const t = Number(s.lastFetchTime);
+                this.state.lastFetchTime = Number.isFinite(t) && t > 0 ? Math.min(t, Date.now()) : 0;
+            } catch(e) {}
+        },
+        startClocks() {
+            const tick = () => { const s = new Date().toLocaleTimeString('es-ES'); document.querySelectorAll('#clock, #clock-crypto').forEach(e => e.innerText = s); };
+            tick(); setInterval(tick, 1000);
+        }
     };
     
     window.addEventListener('load', () => App.init());
