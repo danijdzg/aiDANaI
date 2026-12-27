@@ -1,4 +1,4 @@
-// sw.js — aiDANaI-Ctas v1 · 27-12-2026 (misma versión que window.APP_VERSION en index.html)
+// sw.js — aiDANaI-Ctas v2 · 27-12-2026 (misma versión que window.APP_VERSION en index.html)
 // Renumeración a v1 pedida por Dani el 27-12-2026: la caché lleva
 // sufijo de fecha y hora para ser nueva y única aunque el número baje.
 // 🛡️ CACHÉ ACOTADA (v27): cuentas y pruebas comparten origen y los
@@ -16,7 +16,7 @@ const CARPETA_SCOPE = (function() {
     } catch (e) { return 'raiz'; }
 })();
 const CACHE_PREFIX = 'aidanai-cuentas-' + CARPETA_SCOPE + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v1-20261227-0911'; // v1: ayuda en el icono ❓ de la cabecera; caché nueva y única para que el móvil coja la versión nueva
+const CACHE_NAME = CACHE_PREFIX + 'v2-20261227-1602'; // v1: ayuda en el icono ❓ de la cabecera; caché nueva y única para que el móvil coja la versión nueva
 const CACHE_URLS = [
     './', 
     './index.html', 
@@ -64,6 +64,13 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
     if (e.request.method !== 'GET') { return; }
     const url = e.request.url;
+    // v2: Cuentas no intercepta cuentas/pruebas (tiene su propio SW)
+    try {
+        const _u = new URL(url);
+        const _scope = new URL(self.registration.scope).pathname;
+        if (_u.origin === self.location.origin && _scope.endsWith('/cuentas/') &&
+            _u.pathname.startsWith(_scope + 'pruebas/')) return;
+    } catch (_) {}
 
     // 🛑 REGLA 1: Llamadas a la nube y precios en tiempo real NUNCA se cachean
     if (
@@ -93,7 +100,7 @@ self.addEventListener('fetch', e => {
             fetch(e.request).then(networkResponse => {
                 if (url.startsWith('http') && networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
                     const clone = networkResponse.clone();
-                    caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+                    e.waitUntil(caches.open(CACHE_NAME).then(c => c.put('./index.html', clone)));
                 }
                 return networkResponse;
             }).catch(() =>
@@ -114,11 +121,11 @@ self.addEventListener('fetch', e => {
 
     // 🟢 REGLA 3: Recursos estáticos (JS, CSS, fuentes, manifest) -> Stale-While-Revalidate
     e.respondWith(
-        caches.open(CACHE_NAME).then(cachePropia => cachePropia.match(e.request, { ignoreSearch: true })).then(cachedResponse => {
+        caches.open(CACHE_NAME).then(cachePropia => cachePropia.match(e.request).then(r => r || cachePropia.match(e.request, { ignoreSearch: true }))).then(cachedResponse => {
             const fetchPromise = fetch(e.request).then(networkResponse => {
                 if (url.startsWith('http') && networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
                     const clone = networkResponse.clone();
-                    caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+                    e.waitUntil(caches.open(CACHE_NAME).then(c => c.put(e.request, clone)));
                 }
                 return networkResponse;
             }).catch(() => {
