@@ -464,7 +464,7 @@ body {
                     <svg class="hidden" id="icon-sound-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
                 </button>
                                
-                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700">v7</span></div>
+                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700;margin-left:5px">26.1</span></div>
                 
                 <button type="button" id="ah-btn" class="embedded-ui icon-btn" aria-label="Ayuda de la Calculadora" aria-expanded="false" style="position:static;width:36px;height:36px;font-size:17px;flex:0 0 auto">❓</button><div id="clock" class="embedded-ui tabular-nums">0:00:00</div>
                 
@@ -586,7 +586,7 @@ body {
 
             if(this.state.cryptoCache) {
                 const now = Date.now();
-                if(now - this.state.lastFetchTime < 300000) this.renderCryptoData(this.state.cryptoCache);
+                if(now - this.state.lastFetchTime < 300000) { this.renderCryptoData(this.state.cryptoCache); this.updateStatusUI('cached'); }
                 else this.fetchPrices();
             } else {
                 this.showSkeletonCards();
@@ -683,6 +683,7 @@ body {
             document.querySelectorAll('.btn[data-key]').forEach(b => {
                 const key = b.dataset.key;
                 const handlePress = (e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
                     if(e.cancelable) e.preventDefault();
                     b.classList.add('btn-active');
                     setTimeout(() => b.classList.remove('btn-active'), 80);
@@ -695,6 +696,7 @@ body {
 
             document.addEventListener('keydown', (e) => {
                 if (e.ctrlKey || e.metaKey || e.altKey) return;
+                if (document.getElementById('ah-overlay')?.classList.contains('ah-open')) return;
                 if (!document.getElementById('view-calculator').classList.contains('active')) return;
                 const destino = e.target;
                 if (destino && (destino.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(destino.tagName))) return;
@@ -782,8 +784,23 @@ body {
             };
             if (this.expr.endsWith(')')) {
                 try {
-                    const v = plain(this.safeEval(this.expr) / 100);
-                    if (v !== null) { this.expr = v; this.fresh = false; this.render(); }
+                    let depth = 0, ini = -1;
+                    for (let i = this.expr.length - 1; i >= 0; i--) {
+                        if (this.expr[i] === ')') depth++;
+                        else if (this.expr[i] === '(') { depth--; if (depth === 0) { ini = i; break; } }
+                    }
+                    if (ini < 0) return;
+                    const grupo = this.safeEval(this.expr.slice(ini));
+                    const antes = this.expr.slice(0, ini);
+                    const mAntes = antes.match(/^(.*?)([+\-*/])$/);
+                    let valor;
+                    if (mAntes && (mAntes[2] === '+' || mAntes[2] === '-') && mAntes[1]) {
+                        valor = Math.abs(this.safeEval(mAntes[1])) * (grupo / 100);
+                    } else {
+                        valor = grupo / 100;
+                    }
+                    const v = plain(valor);
+                    if (v !== null) { this.expr = antes + v; this.fresh = false; this.render(); }
                 } catch(e) {}
                 return;
             }
@@ -966,8 +983,7 @@ body {
                 this.triggerSuperNova(); 
             } catch(e) { 
                 document.getElementById('main-display').innerHTML = '<span style="color:#ff0033">Error</span>';
-                this.expr = '';
-                this.fresh = true;
+                this.fresh = false;
                 this.showToast("Expresión inválida");
             }
         },
@@ -995,8 +1011,10 @@ body {
                                 html += num.toLocaleString('es-ES', { maximumFractionDigits: 10 });
                             } else if (raw.includes('.')) {
                                 const [intPart, decPart] = raw.split('.');
-                                const formattedInt = parseInt(intPart || '0').toLocaleString('es-ES');
-                                html += (num < 0 && !intPart ? '-' : '') + formattedInt + ',' + decPart;
+                                const signo = raw.startsWith('-') ? '-' : '';
+                                const intAbs = intPart.replace(/^[+-]/, '');
+                                const formattedInt = parseInt(intAbs || '0').toLocaleString('es-ES');
+                                html += signo + formattedInt + ',' + decPart;
                             } else {
                                 html += num.toLocaleString('es-ES', { maximumFractionDigits: 10 });
                             }
@@ -1077,7 +1095,12 @@ body {
                 label: '', 
                 runTot: runTot 
             }); 
-            if (this.state.history.length > 50) this.state.history.pop(); 
+            if (this.state.history.length > 50) this.state.history.pop();
+            let acum = 0;
+            for (let i = this.state.history.length - 1; i >= 0; i--) {
+                acum = parseFloat((acum + this.state.history[i].res).toPrecision(12));
+                this.state.history[i].runTot = acum;
+            }
             this.saveState();
             this.renderHistory(); 
         },
@@ -1165,6 +1188,10 @@ body {
                 const isOperatorAtEnd = "+-*/".includes(lastChar);
                 
                 if (isOperatorAtEnd) {
+                    this.expr += targetValue;
+                } else if (lastChar === '.') {
+                    this.expr += '0+' + targetValue;
+                } else if (lastChar === '(') {
                     this.expr += targetValue;
                 } else {
                     this.expr += "+" + targetValue;
@@ -1371,7 +1398,7 @@ body {
             if(this.state.muted) { on.classList.replace('shown', 'hidden'); off.classList.replace('hidden', 'shown'); } 
             else { off.classList.replace('shown', 'hidden'); on.classList.replace('hidden', 'shown'); }
         },
-        showToast(msg) { const t = document.getElementById('toast'); t.innerText=msg; t.className='toast show'; setTimeout(()=>t.className='toast',3000); },
+        showToast(msg) { const t = document.getElementById('toast'); t.innerText=msg; t.className='toast show'; clearTimeout(this._toastTimer); this._toastTimer = setTimeout(()=>t.className='toast',3000); },
         saveState() { try { localStorage.setItem('aidanaiUltimateFusion', JSON.stringify(this.state)); } catch(e) {} },
         loadState() {
             try {
@@ -1469,7 +1496,6 @@ body {
 .ah-share{display:block;text-align:center;background:#25D366;color:#062b16;font-weight:800;border-radius:14px;padding:13px;margin-top:14px;text-decoration:none}
 mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 </style>
-<button type="button" id="ah-btn" aria-label="Ayuda de la Calculadora" aria-expanded="false">❓</button>
 <section id="ah-overlay" role="dialog" aria-modal="true" aria-label="Ayuda de la Calculadora" aria-hidden="true">
 <div class="ah-top"><button type="button" id="ah-close">‹ Volver</button><div class="ah-title">Ayuda de la Calculadora</div></div>
 <div class="ah-body">
@@ -1490,7 +1516,7 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 <h2 class="ah-seccion">₿ Bitcoin en euros</h2>
 <p>El botón del gráfico abre Bitcoin <strong>solo en euros</strong>, con precio y gráfico de 1 día, 7 días, 30 días o 1 año. Sin conexión enseña la última copia guardada.</p>
 <h2 class="ah-seccion">⌨️ Teclado y trucos</h2>
-<p>Con teclado físico: números, + − × ÷, Enter para igual y retroceso para borrar. Los paréntesis y la multiplicación sin signo funcionan, por ejemplo 2(3+4). Esta <strong>v7</strong> añade esta ayuda con el ❓ de la cabecera; el cálculo es el mismo que en la v6.</p>
+<p>Con teclado físico: números, + − × ÷, Enter para igual y retroceso para borrar. Los paréntesis y la multiplicación sin signo funcionan, por ejemplo 2(3+4). Esta versión <strong>26.1</strong> arregla fallos pequeños: el ❓ ya no sale dos veces, el porcentaje tras un paréntesis, el signo de los decimales negativos y que un error no borre tu cuenta.</p>
 </div>
 </section>
 <script>
@@ -1530,7 +1556,7 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
     clear.hidden=!needle;count.hidden=!needle;
     count.textContent=needle?(vis===1?'1 tema encontrado':vis+' temas encontrados'):'';
     noRes.hidden=!(needle&&vis===0);
-    if(needle&&first)setTimeout(function(){first.t.scrollIntoView({behavior:'smooth',block:'start'});},350);}
+    clearTimeout(apply._t);if(needle&&first)apply._t=setTimeout(function(){first.t.scrollIntoView({behavior:'smooth',block:'start'});},350);}
   search.addEventListener('input',function(){apply(search.value);});
   clear.addEventListener('click',function(){search.value='';apply('');try{search.focus({preventScroll:true});}catch(e){}});
   if(share)share.href='https://wa.me/?text='+encodeURIComponent('Hola, te comparto la ayuda de la Calculadora de aiDANaI. Ábrela aquí y toca el ❓: https://danijdzg.github.io/aiDANaI/calculadora/');

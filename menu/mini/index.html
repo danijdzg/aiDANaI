@@ -285,6 +285,7 @@
         .quote-container {
             position: fixed;
             left: 50%;
+            transform: translateX(-50%);
             width: clamp(320px, 90%, 700px);
             background: linear-gradient(135deg, rgba(20, 20, 30, 0.75), rgba(10, 10, 15, 0.85));
             backdrop-filter: blur(12px);
@@ -1409,7 +1410,7 @@
 <body>
     <div class="phone-frame">
     <div class="phone-screen" id="phone-screen">
-    <div class="app-version" aria-hidden="true">v15</div>
+    <div class="app-version" aria-hidden="true">26.1</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="bonsai-central-v13.png" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -1507,7 +1508,7 @@
             </a>
         </div>
 
-        <button id="fab-button" class="fab-button" type="button" aria-label="Abrir menú principal" aria-expanded="false">
+        <button id="fab-button" class="fab-button" type="button" aria-label="Abrir o cerrar la cruz. Doble toque para abrir el Menú principal" title="Doble toque: Menú principal" aria-expanded="false">
             <span class="fab-aura" aria-hidden="true"></span>
             <span class="fab-ring" aria-hidden="true"></span>
             <img src="bonsai-central-v13.png" class="fab-button__img" alt="">
@@ -2060,6 +2061,7 @@
         // cruz al instante, sin esperar. Si hay ramas abiertas dentro, se
         // avisa antes de salir y cancelar deja al usuario en la mini.
         let ultimoToqueCentral = 0;
+        let estadoAntesPrimerToque = null;
         const salirAlMenu = () => {
             const abiertas = Object.keys(appFrames)
                 .map(id => CONFIG.ITEM_NAMES[id] || id);
@@ -2067,17 +2069,23 @@
                 'Al salir al Menú se cerrarán ' + abiertas.join(', ') +
                 ' abiertas dentro de Mini y podrías perder cambios sin guardar.' +
                 '\n\n¿Salir al Menú igualmente?')) {
-                return;
+                return false;
             }
             window.location.href = '../';
+            return true;
         };
         elements.fabButton.addEventListener('click', () => {
             const ahora = Date.now();
             if (ahora - ultimoToqueCentral <= 400) {
                 ultimoToqueCentral = 0;
-                salirAlMenu();
+                if (!salirAlMenu() && estadoAntesPrimerToque !== null &&
+                    state.menuOpen !== estadoAntesPrimerToque) {
+                    if (estadoAntesPrimerToque) openMenu(); else closeMenu();
+                }
+                estadoAntesPrimerToque = null;
                 return;
             }
+            estadoAntesPrimerToque = state.menuOpen;
             ultimoToqueCentral = ahora;
             toggleMenu();
         });
@@ -2131,7 +2139,7 @@
                 const raw = localStorage.getItem(CONFIG.BUBBLE_STORAGE_KEY);
                 if (!raw) return null;
                 const p = JSON.parse(raw);
-                if (p && typeof p.x === 'number' && typeof p.y === 'number') return p;
+                if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return p;
             } catch (_) { /* sin almacenamiento */ }
             return null;
         };
@@ -2160,10 +2168,12 @@
         }
 
         bubble.addEventListener('pointerdown', (e) => {
+            if (drag) return;
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             const r = bubble.getBoundingClientRect();
             const p = toScreenPoint(r.left, r.top);
             drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false };
+            try { bubble.setPointerCapture(e.pointerId); } catch (_) {}
         });
 
         bubble.addEventListener('pointermove', (e) => {
@@ -2370,12 +2380,14 @@
 
         // Botón "atrás" del móvil: cierra la app y vuelve al menú
         window.addEventListener('popstate', () => {
+            if (window.__ahAbierta || window.__ahCerrando) return;
             state.viewerHistoryPushed = false;
             if (state.viewerOpen) hideViewer();
         });
 
         document.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
+            if (window.__ahAbierta) return;
             if (state.viewerOpen) closeViewer();
             else if (state.menuOpen) closeMenu();
         });
@@ -2403,9 +2415,12 @@
                 [66,'🌧️','Lluvia helada'],[67,'🌧️','Lluvia helada'],[71,'🌨️','Nieve'],[73,'🌨️','Nieve'],[75,'❄️','Nieve fuerte'],
                 [77,'🌨️','Granizo fino'],[80,'🌦️','Chubascos'],[81,'🌧️','Chubascos'],[82,'⛈️','Chubascos fuertes'],
                 [85,'🌨️','Chubascos de nieve'],[86,'❄️','Chubascos de nieve'],[95,'⛈️','Tormenta'],[96,'⛈️','Tormenta con granizo'],[99,'⛈️','Tormenta con granizo']];
+            let weatherSeq = 0;
             const loadWeather = async (lat, lon, lugar) => {
+                const seq = ++weatherSeq;
                 try {
                     const d = await fetchJSON('https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon + '&current=temperature_2m,weather_code,is_day&timezone=auto');
+                    if (seq !== weatherSeq) return;
                     const cur = d && d.current;
                     if (!cur || typeof cur.temperature_2m !== 'number') return;
                     let wx = WX.find(w => w[0] === cur.weather_code) || [null, '🌡️', ''];
@@ -2566,7 +2581,7 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 <h2 class="ah-seccion">↩️ Volver de una aplicación</h2>
 <p>Al abrir una aplicación de la cruz aparece una burbuja arrastrable: casita para volver a la Mini, recargar y abrir en otra pestaña. También vale el botón atrás.</p>
 <h2 class="ah-seccion">🛟 Si algo se ve raro</h2>
-<p>Cierra y vuelve a abrir con conexión y mira que arriba ponga <strong>v15</strong>. Esta v15 añade esta ayuda con el ❓ de arriba a la izquierda; la Mini funciona igual que la v14.</p>
+<p>Cierra y vuelve a abrir con conexión y mira que arriba ponga <strong>26.1</strong>. Esta versión 26.1 arregla fallos pequeños de la ayuda, del doble toque central y de la memoria sin conexión; la Mini se ve y se usa igual, con sus colores sólidos.</p>
 </div>
 </section>
 <script>
@@ -2574,16 +2589,16 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
   var btn=document.getElementById('ah-btn'),ov=document.getElementById('ah-overlay'),close=document.getElementById('ah-close');
   if(!btn||!ov||!close)return;
   var open=false,pushed=false;
-  function show(){if(open)return;open=true;ov.classList.add('ah-open');ov.setAttribute('aria-hidden','false');
+  function show(){if(open)return;open=true;window.__ahAbierta=true;ov.classList.add('ah-open');ov.setAttribute('aria-hidden','false');
     btn.setAttribute('aria-expanded','true');ov.scrollTop=0;
     try{history.pushState({ahHelp:'mini'},'');pushed=true;}catch(e){}
     try{close.focus({preventScroll:true});}catch(e){}}
-  function hide(){if(!open)return;open=false;ov.classList.remove('ah-open');ov.setAttribute('aria-hidden','true');
+  function hide(){if(!open)return;open=false;window.__ahAbierta=false;ov.classList.remove('ah-open');ov.setAttribute('aria-hidden','true');
     btn.setAttribute('aria-expanded','false');try{btn.focus({preventScroll:true});}catch(e){}}
-  function closeManual(){if(!open)return;hide();if(pushed){pushed=false;try{history.back();}catch(e){}}}
+  function closeManual(){if(!open)return;hide();if(pushed){pushed=false;window.__ahCerrando=true;setTimeout(function(){window.__ahCerrando=false;},1000);try{history.back();}catch(e){window.__ahCerrando=false;}}}
   btn.addEventListener('click',function(e){e.stopPropagation();show();});
   close.addEventListener('click',closeManual);
-  window.addEventListener('popstate',function(){if(open){pushed=false;hide();}});
+  window.addEventListener('popstate',function(){window.__ahCerrando=false;if(open){pushed=false;hide();}});
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&open)closeManual();});
   var body=ov.querySelector('.ah-body'),search=document.getElementById('ah-search'),
       index=document.getElementById('ah-index'),noRes=document.getElementById('ah-noresults'),
@@ -2606,7 +2621,7 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
     clear.hidden=!needle;count.hidden=!needle;
     count.textContent=needle?(vis===1?'1 tema encontrado':vis+' temas encontrados'):'';
     noRes.hidden=!(needle&&vis===0);
-    if(needle&&first)setTimeout(function(){first.t.scrollIntoView({behavior:'smooth',block:'start'});},350);}
+    clearTimeout(apply._t);if(needle&&first)apply._t=setTimeout(function(){first.t.scrollIntoView({behavior:'smooth',block:'start'});},350);}
   search.addEventListener('input',function(){apply(search.value);});
   clear.addEventListener('click',function(){search.value='';apply('');try{search.focus({preventScroll:true});}catch(e){}});
   if(share)share.href='https://wa.me/?text='+encodeURIComponent('Hola, te comparto la ayuda de el Menú mini de aiDANaI. Ábrela aquí y toca el ❓: https://danijdzg.github.io/aiDANaI/menu/mini/');

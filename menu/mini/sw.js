@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-menu-mini-v15-20261227';
+const CACHE_NAME = 'aidanai-menu-mini-26-1-20261227';
 const CACHE_PREFIX = 'aidanai-menu-mini-';
 const ASSETS = [
   './',
@@ -29,7 +29,9 @@ self.addEventListener('fetch', e => {
     if (e.request.method !== 'GET') return;
     const url = new URL(e.request.url);
     if (url.origin !== self.location.origin) return;
-    const isIndex = e.request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
+    const scope = new URL('./', self.location.href).pathname;
+    if (!url.pathname.startsWith(scope)) return;
+    const isIndex = url.pathname === scope || url.pathname === scope + 'index.html';
     if (isIndex) {
         e.respondWith((async () => {
             const cache = await caches.open(CACHE_NAME);
