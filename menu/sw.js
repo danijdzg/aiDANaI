@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-menu-v29-20261227';
+const CACHE_NAME = 'aidanai-menu-v30-20261227';
 const CACHE_PREFIX = 'aidanai-menu-';
 const ASSETS = [
   './',
