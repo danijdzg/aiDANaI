@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = 'v1 · 27-12-2026';
+    window.APP_VERSION = 'v2 · 27-12-2026';
     window._MODO_PRUEBAS = true; // v28: solo pruebas, réplica propia
     window._EXCEL_ORIGINAL = 'aidanai-ctas.xlsx';
     window._EXCEL_REPLICA = 'aidanai-ctas-pruebas.xlsx';
@@ -544,6 +544,8 @@ header::-webkit-scrollbar { display: none !important; }
     transition: color 0.2s, transform 0.15s;
 }
 .btn-mini-head .material-icons { font-size: 18px; }
+/* v2: si la fuente de iconos no carga, el texto del icono no desborda */
+.material-icons { width: 1em; height: 1em; overflow: hidden; flex: 0 0 auto; }
 .btn-mini-head:active { transform: scale(0.88); color: #fff; }
 /* v1 · Ayuda: icono ❓ en la cabecera, visible nada mas entrar
    (la cabecera solo sale tras PIN/huella; la pantalla de acceso
@@ -2604,7 +2606,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:16px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v1 · 27-12-2026</div>
+        <div id="app-version" style="text-align:left; padding:18px 0 6px 16px; font-size:16px; font-weight:700; letter-spacing:1px; color:#888;">aiDANaI-Ctas · v2 · 27-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -2991,9 +2993,11 @@ window.FinanceModel = (function() {
         if (typeof valor === 'number') {
             if (valor > 10000000000) {
                 const fechaTs = new Date(valor);
-                return isNaN(fechaTs.getTime()) ? new Date(fallback) : fechaTs;
+                const anioTs = fechaTs.getFullYear();
+                return (isNaN(fechaTs.getTime()) || anioTs < 1900 || anioTs > 2200) ? fechaFallback(fallback) : fechaTs;
             }
-            if (valor > 10000) return fechaDesdeSerialExcel(valor);
+            if (valor >= 20000 && valor <= 80000) return fechaDesdeSerialExcel(valor);
+            if (valor > 10000) return fechaFallback(fallback);
         }
 
         const raw = String(valor || '').trim();
@@ -3001,7 +3005,8 @@ window.FinanceModel = (function() {
 
         if (/^\d+([.,]\d+)?$/.test(raw)) {
             const n = parseMoney(raw);
-            if (n > 10000) return fechaDesdeSerialExcel(n);
+            if (n >= 20000 && n <= 80000) return fechaDesdeSerialExcel(n);
+            if (n > 10000) return fechaFallback(fallback);
         }
 
         let match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
@@ -3073,7 +3078,7 @@ window.FinanceModel = (function() {
             if (cNuc.length < 3 || cuentaNuclear.length < 3) return false;
             if ('D' + cNuc === cuentaNuclear || 'N' + cNuc === cuentaNuclear) return true;
             if (cNuc === 'D' + cuentaNuclear || cNuc === 'N' + cuentaNuclear) return true;
-            return cNuc.includes(cuentaNuclear) || cuentaNuclear.includes(cNuc);
+            return false; // v2: sin coincidencia por inclusión ("BANCO" no debe casar con otra cuenta)
         });
         return matchParcial ? mapaCuentas[matchParcial] : null;
     }
@@ -3716,8 +3721,8 @@ window.SyncSeguro = (function() {
         const opsJournal = leerJournal().ops;
         const tumbasPorEntidad = {
             movimientos: (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {},
-            fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {},
-            cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {},
+            fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos_pruebas') : {},
+            cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera_pruebas') : {},
             historico: {}
         };
         ENTIDADES.forEach(entidad => {
@@ -3884,8 +3889,8 @@ window.SyncSeguro = (function() {
                 cambios[entidad].borrados.length >= totalBaseEntidad &&
                 !(est[entidad] || []).length;
             const tumbasTot = entidad==='movimientos' && typeof window._obtenerBorradosLocales==='function' ? window._obtenerBorradosLocales()
-                : entidad==='fijos' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_fijos')
-                : entidad==='cartera' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
+                : entidad==='fijos' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_fijos_pruebas')
+                : entidad==='cartera' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_cartera_pruebas') : {};
             const borradoTotalExplicito = borradoTotalEntidad && cambios[entidad].borrados.every(id => tumbasTot[id]);
             if (borradoTotalExplicito) {
                 // v21: borrado total hecho a mano, uno a uno y confirmado:
@@ -3899,8 +3904,8 @@ window.SyncSeguro = (function() {
                 }
             } else {
                 const tumbasEnt = entidad==='movimientos' && typeof window._obtenerBorradosLocales==='function' ? window._obtenerBorradosLocales()
-                    : entidad==='fijos' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_fijos')
-                    : entidad==='cartera' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
+                    : entidad==='fijos' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_fijos_pruebas')
+                    : entidad==='cartera' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_cartera_pruebas') : {};
                 const sinTumba = cambios[entidad].borrados.filter(id => !tumbasEnt[id]);
                 const caidaMasiva = totalBaseEntidad >= 4 && sinTumba.length > Math.max(2, Math.floor(totalBaseEntidad*0.5));
                 cambios[entidad].borrados.forEach(id => {
@@ -4551,7 +4556,9 @@ const PinSecurity = (() => {
         let ok = false;
         if (stored.startsWith('pbkdf2$')) {
             const [, iter, salt, esperado] = stored.split('$');
-            ok = (await _pbkdf2(pin, _unb64(salt), parseInt(iter,10))) === esperado;
+            const iterNum = parseInt(iter,10);
+            ok = iterNum >= 50000 && iterNum <= 1000000 &&
+                (await _pbkdf2(pin, _unb64(salt), iterNum)) === esperado;
         } else {
             ok = (await _hash(pin)) === stored.toLowerCase();
         }
@@ -4811,8 +4818,8 @@ window.CopiaLocal = (() => {
             extrasExcel: window._extrasExcel ? _clonar(window._extrasExcel) : null,
             tumbas: {
                 movimientos: (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {},
-                fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {},
-                cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {}
+                fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos_pruebas') : {},
+                cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera_pruebas') : {}
             }
         };
     }
@@ -5012,9 +5019,9 @@ window.CopiaLocal = (() => {
                 if (mapa && Object.keys(mapa).length) localStorage.setItem(clave, JSON.stringify(mapa));
                 else localStorage.removeItem(clave);
             };
-            poner('aidanai_borrados', t.movimientos);
-            poner('aidanai_borrados_fijos', t.fijos);
-            poner('aidanai_borrados_cartera', t.cartera);
+            poner('aidanai_borrados_pruebas', t.movimientos);
+            poner('aidanai_borrados_fijos_pruebas', t.fijos);
+            poner('aidanai_borrados_cartera_pruebas', t.cartera);
         } catch (e) { /* tumbas no críticas */ }
         if (SS) {
             if (!baseActual && foto.base) SS.fijarBaseCruda(foto.base);
@@ -5024,7 +5031,7 @@ window.CopiaLocal = (() => {
             // restauración confirmada de un vaciado accidental.
             const base = SS.base();
             if (base && base.hashes) {
-                const clavesTumbas = { movimientos: 'aidanai_borrados', fijos: 'aidanai_borrados_fijos', cartera: 'aidanai_borrados_cartera' };
+                const clavesTumbas = { movimientos: 'aidanai_borrados_pruebas', fijos: 'aidanai_borrados_fijos_pruebas', cartera: 'aidanai_borrados_cartera_pruebas' };
                 ['movimientos', 'fijos', 'cartera'].forEach(entidad => {
                     const idsFoto = new Set((estado[entidad] || []).map(reg => SS.claveDe(entidad, reg)));
                     const desaparecen = Object.keys(base.hashes[entidad] || {}).filter(idB => !idsFoto.has(String(idB)));
@@ -5422,7 +5429,7 @@ modoTransaccion: '',              // 'ingreso'|'gasto'|'traspaso' (espejo de mod
 hayPendientes: function() {
 try {
 if (window.SyncSeguro) return window.SyncSeguro.hayPendientes();
-const sala = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
+const sala = JSON.parse(localStorage.getItem('aidanai_buzon_pruebas') || '[]');
 return sala.length > 0;
 } catch(e) { return false; }
 },
@@ -5517,7 +5524,9 @@ this.msalInstance = new msal.PublicClientApplication(MSAL_CONFIG);
 return this.msalInstance;
 }
 async _ensureMsalReady() {
-if (!this._msalReady) this._msalReady = this._inicializarMsal();
+if (!this._msalReady) {
+    this._msalReady = this._inicializarMsal().catch(e => { this._msalReady = null; throw e; });
+}
 return this._msalReady;
 }
 _clearTokenCache() {
@@ -5595,8 +5604,14 @@ if (!forceRefresh && this._cachedToken && Date.now() < this._tokenExpiresAt) {
     return this._cachedToken;
 }
 if (!forceRefresh && this._tokenPromise) {
+    if (!soloSilencioso && this._tokenSoloSilencioso) {
+        try { await this._tokenPromise; } catch (e) {}
+        if (this._cachedToken && Date.now() < this._tokenExpiresAt) return this._cachedToken;
+        return this.getToken(forceRefresh, opts);
+    }
     return this._tokenPromise;
 }
+this._tokenSoloSilencioso = soloSilencioso;
 this._tokenPromise = (async () => {
     try {
         await this._ensureMsalReady();
@@ -5631,6 +5646,7 @@ this._tokenPromise = (async () => {
         }
     } finally {
         this._tokenPromise = null;
+        this._tokenSoloSilencioso = false;
     }
 })();
 return this._tokenPromise;
@@ -5665,13 +5681,13 @@ if (res.ok) {
 const data = await res.json();
 this._guardarFileId(data.id);
 return data.id;
-} else {
-// 🔒 ROBUSTEZ: Si el archivo no existe (404), limpiamos la caché para no quedar
-// atascados con un ID obsoleto (ej: tras borrar y recrear el archivo manualmente).
+} else if (res.status === 404) {
 this._guardarFileId(null);
 this.lastETag = null;
 this._ultimaDescarga = null;
 throw new Error("❌ No encuentro la réplica 'aidanai-ctas-pruebas.xlsx' en tu OneDrive.");
+} else {
+throw new Error("OneDrive respondió " + res.status + " al buscar la réplica. Puede ser la sesión caducada; vuelve a conectar.");
 }
 }
 // --- 3. LECTURA BINARIA (DESCARGA EXACTA DEL ARCHIVO) ---
@@ -5741,6 +5757,18 @@ await (window.AppAssets ? window.AppAssets.xlsx() : Promise.resolve());
 const wbCheck = XLSX.read(new Uint8Array(buf.slice(0)), { type: 'array' });
 const hojas = (wbCheck.SheetNames || []).map(h => String(h).toLowerCase());
 if (!hojas.includes('movimientos')) throw new Error("El original no trae hoja Movimientos: no se pisa la réplica.");
+// v2: un original dañado o vacío no pisa la réplica: hojas clave y
+// Movimientos con cabeceras Cuenta/Importe/Fecha y alguna fila.
+for (const necesaria of ['configuracion', 'fijos']) {
+    if (!hojas.includes(necesaria)) throw new Error("Al original le falta la hoja " + necesaria + ": no se pisa la réplica.");
+}
+const nombreMovs = wbCheck.SheetNames[hojas.indexOf('movimientos')];
+const filasMovs = XLSX.utils.sheet_to_json(wbCheck.Sheets[nombreMovs], { header: 1, defval: '' });
+const cabMovs = (filasMovs[0] || []).map(c => String(c || '').toUpperCase());
+if (!cabMovs.some(c => c.includes('CUENTA')) || !cabMovs.some(c => c.includes('IMPORTE')) || !cabMovs.some(c => c.includes('FECHA')))
+    throw new Error("La hoja Movimientos del original no tiene Cuenta/Importe/Fecha: no se pisa la réplica.");
+const conDatos = filasMovs.slice(1).filter(f => f.some(c => String(c ?? '').trim() !== '')).length;
+if (!conDatos) throw new Error("La hoja Movimientos del original está vacía: no se pisa la réplica.");
 const put = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas-pruebas.xlsx:/content?$select=id,eTag", {
 method: 'PUT',
 headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
@@ -6089,7 +6117,7 @@ const urlCopy = `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/copy`
 let resCopy = await window.fetchWithTimeout(urlCopy, {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
+    body: JSON.stringify({ "name": `aidanai_backup_pruebas_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
 }, 30000);
 if (resCopy.status === 404) {
     // La carpeta cacheada pudo borrarse manualmente: la resolvemos y reintentamos una vez
@@ -6099,7 +6127,7 @@ if (resCopy.status === 404) {
     resCopy = await window.fetchWithTimeout(urlCopy, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
+        body: JSON.stringify({ "name": `aidanai_backup_pruebas_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
     }, 30000);
 }
 if (!resCopy.ok && resCopy.status !== 202) throw new Error('Error copiando backup (' + resCopy.status + ')');
@@ -6250,16 +6278,18 @@ const importeEsValido = (raw) => {
 
 // --- Localizar hojas (sin usar la primera hoja a ciegas) ---
 const nombreHoja = (re) => wb.SheetNames.find(n => re.test(String(n).trim()));
-const wsConfigName = nombreHoja(/CONFIG/i);
-const wsRecName = nombreHoja(/RECURRENTE|FIJO/i);
-const wsHistCarteraName = nombreHoja(/HISTORICO.*CARTERA|CARTERA.*HISTORICO/i);
+const hojaExacta = (nombre) => wb.SheetNames.find(n => String(n).trim().toLowerCase() === nombre.toLowerCase());
+// v2: la hoja exacta manda sobre una copia («Configuracion copia», «fijos antiguos»…)
+const wsConfigName = hojaExacta('Configuracion') || nombreHoja(/CONFIG/i);
+const wsRecName = hojaExacta('fijos') || nombreHoja(/RECURRENTE|FIJO/i);
+const wsHistCarteraName = hojaExacta('Historico_Cartera') || nombreHoja(/HISTORICO.*CARTERA|CARTERA.*HISTORICO/i);
 // Tolerante: «Cartera», «Cartera (1)», «Mi Cartera»… cualquier hoja que
 // contenga CARTERA y no sea la de histórico. Antes era /^CARTERA$/i y
 // una hoja renombrada hacía leer la cartera como vacía.
-const wsCarteraName = wb.SheetNames.find(n =>
+const wsCarteraName = hojaExacta('Cartera') || wb.SheetNames.find(n =>
     /CARTERA/i.test(String(n).trim()) && n !== wsHistCarteraName);
 const wsMetaName = nombreHoja(/^_meta$/i);
-let wsMovsName = nombreHoja(/MOVIMIENTO/i);
+let wsMovsName = hojaExacta('Movimientos') || nombreHoja(/MOVIMIENTO/i);
 const conocidas = new Set([wsConfigName, wsRecName, wsCarteraName, wsHistCarteraName, wsMetaName, wsMovsName].filter(Boolean));
 informe.hojasDesconocidas = wb.SheetNames.filter(n => !conocidas.has(n));
 const filasDe = (nombre) => nombre ? XLSX.utils.sheet_to_json(wb.Sheets[nombre], { defval: "" }) : [];
@@ -6277,7 +6307,7 @@ if (wsMetaName && window.SyncSeguro) {
     const bloqueoSchema = window.SyncSeguro.schemaBloqueaGuardado();
     if (bloqueoSchema) {
         const msgSchema = 'Este Excel usa el esquema v' + bloqueoSchema.leido +
-            ' y esta app (v23) solo entiende hasta el v' + bloqueoSchema.soportada +
+            ' y esta app (' + (window.APP_VERSION || 'v2') + ') solo entiende hasta el v' + bloqueoSchema.soportada +
             '. Actualiza la app antes de seguir: no se ha cambiado ningún dato ni se guardará nada encima.';
         if (!_silencioso && typeof notify === 'function') notify('🛡️ ' + msgSchema, 'error');
         const errSchema = new Error(msgSchema);
@@ -6410,12 +6440,13 @@ if (wsConfigName) {
     const datosConfig = filasDe(wsConfigName);
     if (datosConfig.length > 0) {
         const keys = Object.keys(datosConfig[0]);
-        const keyCuenta = keys.find(k => k.toUpperCase().includes("CUENTA"));
-        const keyTipo = keys.find(k => k.toUpperCase().includes("TIPO") || k.toUpperCase().includes("CATEGORIA"));
-        const keyInv = keys.find(k => k.toUpperCase().includes("INVERSION"));
-        const keyConcepto = keys.find(k => k.toUpperCase().includes("CONCEPTO"));
-        const keyBenef = keys.find(k => k.toUpperCase().includes("BENEFICIARIO"));
-        const keyPin = keys.find(k => k.toUpperCase().includes("SEC_PIN_HASH"));
+        const claveExacta = (...nombres) => keys.find(k => nombres.includes(k.trim().toUpperCase()));
+        const keyCuenta = claveExacta("CUENTA") || keys.find(k => k.toUpperCase().includes("CUENTA"));
+        const keyTipo = claveExacta("TIPO", "CATEGORIA") || keys.find(k => k.toUpperCase().includes("TIPO") || k.toUpperCase().includes("CATEGORIA"));
+        const keyInv = claveExacta("INVERSION", "INVERSIÓN") || keys.find(k => k.toUpperCase().includes("INVERSION"));
+        const keyConcepto = claveExacta("CONCEPTO") || keys.find(k => k.toUpperCase().includes("CONCEPTO"));
+        const keyBenef = claveExacta("BENEFICIARIO") || keys.find(k => k.toUpperCase().includes("BENEFICIARIO"));
+        const keyPin = claveExacta("SEC_PIN_HASH") || keys.find(k => k.toUpperCase().includes("SEC_PIN_HASH"));
         if (keyPin && datosConfig[0][keyPin]) pinHashLeido = String(datosConfig[0][keyPin]).trim();
         datosConfig.forEach((fila, indiceFila) => {
             extrasCapturados.columnas.Configuracion.porFila[indiceFila] =
@@ -6610,7 +6641,7 @@ estado.config.beneficiarios = [...new Set(estado.config.beneficiarios)].sort();
 
 // --- Confirmaciones antes de aceptar un libro sospechoso ---
 const problemas = [];
-if (informe.invalidas) problemas.push(informe.invalidas + ' fila(s) inválida(s) que se excluirían');
+if (informe.invalidas) problemas.push(informe.invalidas + ' fila(s) inválida(s) que se excluirían y se perderían del Excel al guardar');
 if (informe.duplicados) problemas.push(informe.duplicados + ' ID(s) duplicado(s) (se conserva la primera fila)');
 const antesMovs = (window.datos || []).length;
 const caidaAnomala = !_esConflicto && antesMovs >= 20 && estado.movimientos.length < antesMovs * 0.5;
@@ -7415,7 +7446,7 @@ const valorSelectValido = (el) => {
 
 // Validar importe
 const importeVal = inputImporte ? inputImporte.value.trim() : '';
-if (!importeVal || window.FinanceModel.parseMoney(importeVal) === 0) {
+if (!importeVal || window.FinanceModel.parseDecimalModal(importeVal) === 0) {
     dispararErrorVisual(inputImporte, 'Falta un importe válido');
 }
 
@@ -7509,7 +7540,7 @@ try {
     if (!importeStr) throw new Error("Falta el IMPORTE");
     if (!concepto) throw new Error("Falta el CONCEPTO");
     
-    let importeNum = window.FinanceModel.parseMoney(importeStr);
+    let importeNum = window.FinanceModel.parseDecimalModal(importeStr);
     if (isNaN(importeNum) || importeNum === 0) throw new Error("El importe no es válido");
     importeNum = Math.abs(importeNum);
     
@@ -7568,7 +7599,9 @@ else {
             window.datos = window.datos.filter(m => String(m.id) !== String(idExistente));
         }
         if (typeof window._registrarBorradosLocales === 'function') {
-            window._registrarBorradosLocales(idsBorrados);
+            // v2: el id editado que vuelve con el mismo id no es un borrado
+            const _idsQueVuelven = new Set(movimientosParaLocal.map(m => String(m.id)));
+            window._registrarBorradosLocales(idsBorrados.filter(id => !_idsQueVuelven.has(id)));
         }
     }
     
@@ -8574,7 +8607,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             const bloqueoSchema = window.SyncSeguro.schemaBloqueaGuardado();
             if (bloqueoSchema) {
                 const errSchema = new Error('Este Excel usa el esquema v' + bloqueoSchema.leido +
-                    ' y esta app (v23) solo entiende hasta el v' + bloqueoSchema.soportada +
+                    ' y esta app (' + (window.APP_VERSION || 'v2') + ') solo entiende hasta el v' + bloqueoSchema.soportada +
                     '. Actualiza la app: no se ha guardado nada.');
                 errSchema.code = 'ESQUEMA_MAYOR';
                 throw errSchema;
@@ -8606,13 +8639,13 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         let payload = window._construirPayloadExcel(datosFinales);
         let wboutCache = null;
         const tombstonesSnapshot = typeof window._obtenerBorradosLocales === 'function' ? window._obtenerBorradosLocales() : {};
-        const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
-        const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
+        const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos_pruebas') : {};
+        const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera_pruebas') : {};
         const limpiarTumbasConfirmadas = () => {
             if (typeof window._limpiarBorradosLocales === 'function') window._limpiarBorradosLocales(tombstonesSnapshot);
             if (typeof window._limpiarBorradosLista === 'function') {
-                window._limpiarBorradosLista('aidanai_borrados_fijos', tombstonesFijosSnapshot);
-                window._limpiarBorradosLista('aidanai_borrados_cartera', tombstonesCarteraSnapshot);
+                window._limpiarBorradosLista('aidanai_borrados_fijos_pruebas', tombstonesFijosSnapshot);
+                window._limpiarBorradosLista('aidanai_borrados_cartera_pruebas', tombstonesCarteraSnapshot);
             }
         };
 
@@ -8627,7 +8660,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                     intentos++;
                     if (!navigator.onLine) throw new Error("Sin conexión a Internet.");
                     if (!wboutCache) wboutCache = await window._serializarExcelRapido(payload);
-                    await oneDrive.saveFile(wboutCache, "aidanai-ctas.xlsx", false, fotoETag);
+                    await oneDrive.saveFile(wboutCache, "aidanai-ctas-pruebas.xlsx", false, fotoETag);
                     exito = true;
                 } catch (e) {
                     if (e && (e.code === 'SIN_BASE_NUBE' || e.code === 'ESQUEMA_MAYOR' || e.code === 'ANTI_VACIADO_GUARDADO')) throw e; // no reintentar
@@ -8770,7 +8803,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                     payload.sheets.forEach(sh => XLSX.utils.book_append_sheet(b, XLSX.utils.aoa_to_sheet(sh.aoa || []), sh.name));
                     return b;
                 })();
-            XLSX.writeFile(wb, "aidanai-ctas.xlsx", { compression: true });
+            XLSX.writeFile(wb, "aidanai-ctas-pruebas.xlsx", { compression: true });
             if (window.SyncSeguro) {
                 window.SyncSeguro.fijarBase({ accountId: null, fileId: null, eTag: null, origen: 'local' }, estadoGuardado);
                 window.SyncSeguro.actualizarJournalDesdeEstado();
@@ -8825,7 +8858,16 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
 
         const q = window._saveQueueState;
         if (q && q.pending) {
-            const nextRows = q.pendingRows.length > 0 ? q.pendingRows.slice() : null;
+            let nextRows = q.pendingRows.length > 0 ? q.pendingRows.slice() : null;
+            if (nextRows) {
+                // v2: una fila encolada y borrada después no resucita al drenar
+                try {
+                    const _tumbasCola = JSON.parse(localStorage.getItem(
+                        window._TOMBSTONES_KEY || 'aidanai_borrados_pruebas') || '{}');
+                    nextRows = nextRows.filter(r => !(String(r.id) in _tumbasCola));
+                    if (!nextRows.length) nextRows = null;
+                } catch (e) {}
+            }
             const resolvers = q.pendingResolvers.slice();
             const nextSkipEmit = q.skipEmit;
             q.pending = false;
@@ -9713,6 +9755,8 @@ if(btn) btn.innerText = "ACTUALIZAR MOVIMIENTO";
 // Actualiza el mensaje de estado del backup en la pestaña de Ajustes
 function actualizarInfoBackup(hechoHoy) {
     const el = document.getElementById('info-ultimo-backup');
+    if (hechoHoy) { try { localStorage.setItem('aidanai_ultimo_backup_pruebas', new Date().toISOString().slice(0,10)); } catch(e) {} }
+    else { try { hechoHoy = localStorage.getItem('aidanai_ultimo_backup_pruebas') === new Date().toISOString().slice(0,10); } catch(e) {} }
     if (!el) return;
     if (hechoHoy) {
         el.innerHTML = "<span style='color:var(--c-success)'>✅ Backup de hoy realizado y seguro.</span>";
@@ -9735,7 +9779,7 @@ if (window.AppRuntime) await window.AppRuntime.yieldToUI();
 // 1. Crear el libro de Excel
 const payload = window._construirPayloadExcel(window.datos || []);
 const fechaHoy = window.FinanceModel.fechaISO(new Date()).replace(/-/g, ""); // v22: fecha local, no UTC
-const fileName = `aidanai_backup_LOCAL_${fechaHoy}.xlsx`;
+const fileName = `aidanai_backup_pruebas_LOCAL_${fechaHoy}.xlsx`;
 const outBuf = await window._serializarExcelRapido(payload);
 if (outBuf) {
     const blob = new Blob([outBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -9752,7 +9796,7 @@ if (outBuf) {
 }
 
 if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
-notify("✅ Backup completo (3 hojas) descargado", "success");
+notify("✅ Backup completo descargado (todas las hojas)", "success");
 } catch (error) {
 notify("❌ Error al generar el backup: " + error.message, "error");
 }
@@ -9974,7 +10018,7 @@ const confirmado = await window.pedirConfirmacion('Eliminar regla fija', '¿Elim
 if (!confirmado) return;
 window.datosfijos = (window.datosfijos || []).filter(r => r.id !== id);
 if (typeof window._registrarBorradosLista === 'function') {
-    window._registrarBorradosLista('aidanai_borrados_fijos', id);
+    window._registrarBorradosLista('aidanai_borrados_fijos_pruebas', id);
 }
 const _okBorrarFijo = await guardarUniversal();
 if (!_okBorrarFijo) notify('⚠️ Borrado de regla pendiente de sincronizar', 'warning');
@@ -10206,6 +10250,8 @@ window.detectarMagia = function(texto) {
 };
 // --- NUEVA UTILIDAD: PREGUNTAR CON MODAL PRO ---
 window.pedirConfirmacion = function(titulo, mensaje, icono = "🤔") {
+if (window._confirmacionAbierta) return Promise.resolve(false);
+window._confirmacionAbierta = true;
 return new Promise((resolve) => {
 const modal = document.getElementById('modal-confirmacion');
 const h3 = document.getElementById('modal-titulo-pro');
@@ -10215,6 +10261,7 @@ const btnSi = document.getElementById('btn-modal-aceptar-pro');
 const btnNo = document.getElementById('btn-modal-cancelar-pro');
 if(!modal) {
 // Fallback de seguridad por si no se copió el HTML
+window._confirmacionAbierta = false;
 resolve(confirm(mensaje));
 return;
 }
@@ -10226,6 +10273,7 @@ iconDiv.innerText = icono;
 modal.style.display = 'flex';
 // Función de limpieza interna para no acumular eventos
 function cerrar(resultado) {
+window._confirmacionAbierta = false;
 modal.style.display = 'none';
 // Clonamos los botones para eliminar los eventos 'onclick' anteriores
 const nuevoSi = btnSi.cloneNode(true);
@@ -10282,7 +10330,7 @@ if ((frec === 'Diario' || frec === 'Semanal') && diasStr === '') {
         throw new Error("Selecciona una cuenta destino diferente para el traspaso");
     }
 
-    let importeNum = window.FinanceModel.parseMoney(importeStr);
+    let importeNum = window.FinanceModel.parseDecimalModal(importeStr);
     if (isNaN(importeNum) || importeNum === 0) throw new Error("Importe inválido");
 
     let importeGuardar = tipo === 'gasto' ? -Math.abs(importeNum) : Math.abs(importeNum);
@@ -11615,7 +11663,8 @@ window.comportamientoTipoActivo = async function(opciones) {
         if (cajaCantidad) cajaCantidad.style.display = 'flex';
         // Etiquetas coherentes
         if (labelCompra) labelCompra.innerText = 'IMPORTE INVERTIDO (€)';
-        if (labelActual) labelActual.innerHTML = 'PRECIO BTC/EUR (€) <span style="font-size:8px;">⚡ API BINANCE</span>';
+        const _tickerEtiqueta = (document.getElementById('cartera-ticker')?.value || 'BTC').toUpperCase().trim() || 'BTC';
+        if (labelActual) labelActual.innerHTML = 'PRECIO ' + _tickerEtiqueta + '/EUR (€) <span style="font-size:8px;">⚡ API BINANCE</span>';
 
         const precioPrevio = inputActual ? inputActual.value : '';
         const tickerInput = document.getElementById('cartera-ticker');
@@ -11655,7 +11704,7 @@ window.comportamientoTipoActivo = async function(opciones) {
             inputActual.placeholder = "Introduce precio manual";
             inputActual.readOnly = false;
             if (avisoApi) avisoApi.innerHTML = `No se pudo conectar con Binance. Introduce el precio manualmente. <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Reintentar</span>`;
-            labelActual.innerHTML = 'PRECIO BTC/EUR (€) ← MANUAL';
+            labelActual.innerHTML = 'PRECIO ' + _tickerEtiqueta + '/EUR (€) ← MANUAL';
         }
     } else {
         // Resto de activos: ocultar cantidad y forzarla a 1
@@ -12804,7 +12853,7 @@ window.abrirModalNuevaPosicion = function() {
   const sel = document.getElementById('cartera-cuenta');
   if (sel && window.mapaCuentas) {
     sel.innerHTML = '<option value="">-- Sin asociar --</option>';
-    Object.keys(window.mapaCuentas).sort().forEach(cta => {
+    Object.keys(window.mapaCuentas).filter(cta => !(window.mapaCuentas[cta] && window.mapaCuentas[cta].esSintetica)).sort().forEach(cta => {
       const opt = document.createElement('option');
       opt.value = cta; opt.textContent = cta;
       sel.appendChild(opt);
@@ -12841,13 +12890,20 @@ window.editarPosicion = function(id) {
     document.getElementById('cartera-ticker').value    = pos.ticker;
     document.getElementById('cartera-nombre').value    = pos.nombre;
     document.getElementById('cartera-tipo').value      = window.normalizarTipoCartera(pos.tipo);
-    document.getElementById('cartera-cuenta').value    = pos.cuenta;
+    const _selCta = document.getElementById('cartera-cuenta');
+    if (pos.cuenta && _selCta && ![..._selCta.options].some(o => o.value === pos.cuenta)) {
+        const _opt = document.createElement('option');
+        _opt.value = pos.cuenta; _opt.textContent = pos.cuenta;
+        _selCta.appendChild(_opt);
+    }
+    _selCta.value = pos.cuenta || '';
     document.getElementById('cartera-cantidad').value  = pos.cantidad;
     document.getElementById('cartera-precio-compra').value = pos.precioCompra;
     document.getElementById('cartera-precio-actual').value = pos.precioActual;
     document.getElementById('cartera-precio-actual').dataset.precioFuente = pos.precioFuente || (window.esBTCCartera(pos) ? 'Binance BTC/EUR' : 'Manual');
     document.getElementById('cartera-precio-actual').dataset.precioActualizadoEn = pos.precioActualizadoEn || '';
-    document.getElementById('cartera-fecha-compra').value = pos.fechaCompra || '';
+    document.getElementById('cartera-fecha-compra').value =
+        (window.FinanceModel && pos.fechaCompra) ? window.FinanceModel.fechaISO(pos.fechaCompra) : (pos.fechaCompra || '');
     document.getElementById('cartera-notas').value     = pos.notas || '';
     const titulo = document.getElementById('modal-cartera-titulo');
     if (titulo) titulo.innerText = 'EDITAR: ' + (pos.ticker || pos.nombre);
@@ -12863,6 +12919,12 @@ window.editarPosicion = function(id) {
 };
 
 window.guardarPosicion = async function() {
+    if (window._guardandoPosicion) return;
+    window._guardandoPosicion = true;
+    try { return await window._guardarPosicionInterno(); }
+    finally { window._guardandoPosicion = false; }
+};
+window._guardarPosicionInterno = async function() {
     // 1. Obtener valores del DOM
     const id = document.getElementById('cartera-pos-id').value;
     const tipoRaw = document.getElementById('cartera-tipo').value;
@@ -12972,7 +13034,7 @@ window.borrarPosicion = async function(id) {
   if (!confirmado) return;
   window.datosCartera = (window.datosCartera || []).filter(p => p.id !== id);
   if (typeof window._registrarBorradosLista === 'function') {
-    window._registrarBorradosLista('aidanai_borrados_cartera', id);
+    window._registrarBorradosLista('aidanai_borrados_cartera_pruebas', id);
   }
   window.calcularValoresCartera();
   if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
@@ -13504,11 +13566,12 @@ window.renderizarEditorConfig = function() {
     }
 
     // Filtro de búsqueda
-    const qCta = (document.getElementById('cfg-buscar-cuenta')?.value || '').toUpperCase().trim();
-    const qCon = (document.getElementById('cfg-buscar-concepto')?.value || '').toUpperCase().trim();
+    const _sinAcentosCfg = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const qCta = _sinAcentosCfg(document.getElementById('cfg-buscar-cuenta')?.value || '');
+    const qCon = _sinAcentosCfg(document.getElementById('cfg-buscar-concepto')?.value || '');
 
     const ctasFiltradas = qCta
-        ? nombresCtas.filter(n => n.toUpperCase().includes(qCta) || String((mapa[n] && mapa[n].tipo) || '').toUpperCase().includes(qCta))
+        ? nombresCtas.filter(n => _sinAcentosCfg(n).includes(qCta) || _sinAcentosCfg((mapa[n] && mapa[n].tipo) || '').includes(qCta))
         : nombresCtas;
 
     // Lista de CUENTAS
@@ -13541,7 +13604,7 @@ window.renderizarEditorConfig = function() {
 
     // Lista de CONCEPTOS
     const consFiltrados = qCon
-        ? conceptos.filter(c => c.toUpperCase().includes(qCon))
+        ? conceptos.filter(c => _sinAcentosCfg(c).includes(qCon))
         : conceptos;
 
     if (conceptos.length === 0) {
@@ -13904,8 +13967,8 @@ window._syncAplicarOp = async function(idx){
     const i=lista.findIndex(x=>SS.claveDe(op.entidad,x)===String(op.id));
     if (op.tipo==='delete'){
       if (i>=0) lista.splice(i,1);
-      if (op.entidad==='cartera'&&window._registrarBorradosLista) window._registrarBorradosLista('aidanai_borrados_cartera',op.id);
-      if (op.entidad==='fijos'&&window._registrarBorradosLista) window._registrarBorradosLista('aidanai_borrados_fijos',op.id);
+      if (op.entidad==='cartera'&&window._registrarBorradosLista) window._registrarBorradosLista('aidanai_borrados_cartera_pruebas',op.id);
+      if (op.entidad==='fijos'&&window._registrarBorradosLista) window._registrarBorradosLista('aidanai_borrados_fijos_pruebas',op.id);
     } else {
       const reg=SS.revivir(op.entidad,op.registro);
       if (i>=0) lista[i]=reg; else lista.push(reg);
@@ -14244,7 +14307,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <div class="cta-help-top__title">Ayuda de Cuentas-Pruebas</div>
 </div>
 <div class="cta-help-body">
-<p>Hola, aiDANaI: soy tu ayudante virtual y voy a explicarte, paso a paso y sin palabras raras, cómo funciona esta copia de prueba de Cuentas, para que la uses sin miedo y sin tocar nunca los datos de verdad. 🧪</p>
+<p>Soy aiDANaI, tu asistente virtual, y voy a explicarte, paso a paso y sin palabras raras, cómo funciona esta copia de prueba de Cuentas, para que la uses sin miedo y sin tocar nunca los datos de verdad. 🧪</p>
 <p>Escúchame bien, aiDANaI, porque esta es la idea más importante de toda la ayuda: <strong>esto es el laboratorio</strong>. Aquí se prueba, se toca, se apunta un gasto de mentira y se mira qué pasa, sabiendo que el cuaderno de verdad está en otra aplicación, Cuentas, y que esta copia no escribe en él. Si lo tienes claro, ya tienes medio camino hecho.</p>
 <p>Y otra cosa, con cariño: <strong>tocar para mirar no rompe nada</strong>. Cambiar de pestaña, abrir gráficos o leer esta ayuda no guarda, no borra y no envía nada. Lo único que cambia datos es guardar, editar o borrar un movimiento, un fijo o una posición, y hasta eso, aquí, solo afecta a la réplica de prueba.</p>
 
@@ -14259,6 +14322,15 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 
 <p>Fíjate en la cajita de aquí arriba, aiDANaI: es el <strong>buscador de la ayuda</strong>. Escribe una palabra —«réplica», «huella», «cartera», sin preocuparte por las tildes— y te llevo directa al primer tema que habla de eso, con tu palabra pintada de amarillo. Para volver a ver la ayuda entera, toca la ✕ roja grande junto al buscador. Debajo tienes el <strong>índice</strong> con botones para saltar a cada tema, y un botón verde para <strong>compartir esta ayuda por WhatsApp</strong>. Así no tienes que leértela entera cada vez.</p>
 <blockquote>🧪 Tu frase mágica, aiDANaI: «En pruebas guardo en la réplica y el original no se toca». Si ves la pastilla amarilla «🧪 PRUEBA · guarda en la réplica», estás en el laboratorio.</blockquote>
+
+<h2 class="cta-help-seccion">✨ Novedades de la v2, en corto</h2>
+<ul>
+<li><strong>Pruebas de verdad aisladas:</strong> borrar un fijo o una posición aquí ya no deja marca en Cuentas de verdad, ni al revés.</li>
+<li><strong>Réplica protegida:</strong> si el Excel original estuviera dañado o vacío, no pisa la réplica; y al exportar, el archivo se llama <strong>aidanai-ctas-pruebas.xlsx</strong>, como debe ser.</li>
+<li><strong>Importes claros:</strong> 12.345 al apuntar son 12,345 €.</li>
+<li><strong>Editar sin sustos:</strong> corregir un movimiento no lo hace desaparecer al sincronizar y un borrado no resucita.</li>
+<li>La versión es la <strong>v2</strong>, en pequeño abajo a la derecha en Ajustes. Números a 16px, como siempre en pruebas.</li>
+</ul>
 
 <h2 class="cta-help-seccion">🧪 Qué es esta copia de prueba y dónde guarda</h2>
 <p>Esta aplicación es <strong>Cuentas-Pruebas</strong>: la gemela de Cuentas para hacer experimentos. Se ve igual, se maneja igual y trae los mismos datos al abrir, pero su trabajo es otro: <strong>probar sin peligro</strong>. Una versión nueva, un botón nuevo, una forma nueva de apuntar… primero se mira aquí, y si funciona, ya se llevará a la de verdad.</p>
