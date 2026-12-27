@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>aiDANaI-Menú</title>
 
     <link rel="icon" type="image/png" href="icon-192-v25.png">
@@ -1072,6 +1072,7 @@
             <div class="clock__time"><span id="clock-time">--:--</span><span id="clock-seconds" class="clock__seconds"></span></div>
             <div id="clock-date" class="clock__date"></div>
             <div id="clock-countdown" class="clock__countdown"></div>
+            <div style="font-size:10px;opacity:.55;font-weight:700;letter-spacing:1px">v29</div>
         </div>
         <div class="top-widgets">
             <div id="weather-widget" class="widget-pill" role="status" aria-label="Tiempo actual"></div>
@@ -1205,11 +1206,11 @@
     </div>
 
     <!-- Visor de aplicaciones: las apps se abren aquí y el menú sigue vivo detrás -->
-    <div id="app-viewer" class="app-viewer" role="dialog" aria-modal="true" aria-label="Aplicación abierta" aria-hidden="true">
+    <div id="app-viewer" class="app-viewer" role="dialog" aria-modal="true" aria-label="Aplicación abierta" aria-hidden="true" inert>
         <div id="app-frames" class="app-frames"></div>
     </div>
 
-    <div id="app-bubble" class="app-bubble" role="toolbar" aria-label="Controles de la aplicación">
+    <div id="app-bubble" class="app-bubble" role="toolbar" aria-label="Controles de la aplicación" inert>
         <button id="bubble-home" class="app-bubble__btn app-bubble__btn--home" type="button" aria-label="Volver al menú">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
                 <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
@@ -1923,6 +1924,8 @@
                 state.viewerOpen = true;
                 elements.appViewer.classList.add('app-viewer--active');
                 elements.appViewer.setAttribute('aria-hidden', 'false');
+                elements.appViewer.removeAttribute('inert');
+                elements.appBubble.removeAttribute('inert');
                 elements.appBubble.classList.add('app-bubble--active');
                 positionBubble();
                 stopLoop();
@@ -1936,6 +1939,8 @@
             state.viewerOpen = false;
             elements.appViewer.classList.remove('app-viewer--active');
             elements.appViewer.setAttribute('aria-hidden', 'true');
+            elements.appViewer.setAttribute('inert', '');
+            elements.appBubble.setAttribute('inert', '');
             elements.appBubble.classList.remove('app-bubble--active');
             hideNavOverlay();
             startLoop();
@@ -1999,7 +2004,13 @@
             }
         };
 
-        const closeViewer = () => hideViewer();
+        const closeViewer = () => {
+            if (state.viewerHistoryPushed) {
+                state.viewerHistoryPushed = false;
+                hideViewer();
+                try { history.back(); } catch (_) {}
+            } else hideViewer();
+        };
 
         const reloadCurrentApp = () => {
             const id = currentAppId;
@@ -2057,7 +2068,7 @@
                 [66,'🌧️','Lluvia helada'],[67,'🌧️','Lluvia helada'],[71,'🌨️','Nieve'],[73,'🌨️','Nieve'],[75,'❄️','Nieve fuerte'],
                 [77,'🌨️','Granizo fino'],[80,'🌦️','Chubascos'],[81,'🌧️','Chubascos'],[82,'⛈️','Chubascos fuertes'],
                 [85,'🌨️','Chubascos de nieve'],[86,'❄️','Chubascos de nieve'],[95,'⛈️','Tormenta'],[96,'⛈️','Tormenta con granizo'],[99,'⛈️','Tormenta con granizo']];
-            const loadWeather = async (lat, lon) => {
+            const loadWeather = async (lat, lon, lugar) => {
                 try {
                     const d = await fetchJSON('https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon + '&current=temperature_2m,weather_code,is_day&timezone=auto');
                     const cur = d && d.current;
@@ -2065,12 +2076,12 @@
                     let wx = WX.find(w => w[0] === cur.weather_code) || [null, '🌡️', ''];
                     let icon = wx[1];
                     if (cur.weather_code === 0 && cur.is_day === 0) icon = '🌙';
-                    weatherEl.textContent = icon + ' ' + Math.round(cur.temperature_2m) + '°C' + (wx[2] ? ' · ' + wx[2] : '');
+                    weatherEl.textContent = icon + ' ' + Math.round(cur.temperature_2m) + '°C' + (lugar ? ' · ' + lugar : (wx[2] ? ' · ' + wx[2] : ''));
                     weatherEl.classList.add('widget-pill--visible');
                 } catch (_) { /* sin red: se oculta */ }
             };
             const startWeather = () => {
-                const fallback = () => loadWeather(39.56, -0.51);
+                const fallback = () => loadWeather(39.56, -0.51, 'San Antonio');
                 if (!('geolocation' in navigator)) { fallback(); return; }
                 navigator.geolocation.getCurrentPosition(
                     (pos) => loadWeather(pos.coords.latitude.toFixed(3), pos.coords.longitude.toFixed(3)),
@@ -2085,7 +2096,12 @@
             const tickerEl = $('crypto-ticker');
             const COINS = [['bitcoin','BTC','crypto__btc',0]];
             const fmtEUR = (v, dec) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: dec, maximumFractionDigits: dec });
+            let lastCryptoAt = 0;
+            let cryptoInFlight = false;
             const loadCrypto = async () => {
+                if (cryptoInFlight || Date.now() - lastCryptoAt < 60000) return;
+                cryptoInFlight = true;
+                lastCryptoAt = Date.now();
                 try {
                     const d = await fetchJSON('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur&include_24hr_change=true');
                     const parts = [];
@@ -2102,6 +2118,7 @@
                     tickerEl.innerHTML = parts.join('');
                     tickerEl.classList.add('widget-pill--visible');
                 } catch (_) { /* rate-limit o sin red: se mantiene el último dato */ }
+                finally { cryptoInFlight = false; }
             };
             loadCrypto();
             setInterval(loadCrypto, 5 * 60 * 1000);
