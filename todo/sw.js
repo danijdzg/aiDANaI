@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-todo-26-8-20261228';
+const CACHE_NAME = 'aidanai-todo-26-9-20261228';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./index.html','./manifest.json','./icon-192-bonsai-v19.png','./icon-512-bonsai-v19.png','./bonsai-central-v20.png'];
 // v21: precache sin caché HTTP (cache:'reload' + put, nunca se
@@ -10,10 +10,14 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE_NAME).then(cache =>
     Promise.all(urlsToCache.map(u =>
       fetch(new Request(u, { cache: 'reload' }))
-        .then(r => (r && r.status === 200 && r.type !== 'opaque')
-          ? cache.put(u, r)
-          : null)
-        .catch(() => null)
+        .then(r => {
+          if (r && r.status === 200 && r.type !== 'opaque') return cache.put(u, r);
+          // 26.9: sin index no hay instalación que valga ni
+          // pastilla de «versión lista» engañosa
+          if (u === './index.html') throw new Error('sin index en precache');
+          return null;
+        })
+        .catch(err => { if (u === './index.html') throw err; return null; })
     ))
   ));
 });
@@ -30,7 +34,7 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     caches.open(CACHE_NAME).then(cache =>
       cache.match(clave, { ignoreSearch: true }).then(cached => {
-        const fetched = fetch(e.request).then(r => {
+        const fetched = fetch(e.request, { cache: 'no-cache' }).then(r => {
           if (r && r.status === 200 && r.type !== 'opaque') {
             return cache.put(clave, r.clone()).then(() => r).catch(() => r);
           }
