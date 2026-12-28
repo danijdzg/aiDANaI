@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-calc-26-1-20261227';
+const CACHE_NAME = 'aidanai-calc-26-2-20261228';
 const CACHE_PREFIX = 'aidanai-calc-';
 const ASSETS = ['./', 'index.html', 'manifest.json'];
 
@@ -22,21 +22,9 @@ self.addEventListener('fetch', e => {
     if (e.request.method !== 'GET') return;
     const url = new URL(e.request.url);
 
-    if (url.hostname === 'api.coingecko.com') {
-        e.respondWith((async () => {
-            const cache = await caches.open(CACHE_NAME);
-            try {
-                const res = await fetch(e.request);
-                if (res.ok) e.waitUntil(cache.put(e.request, res.clone()));
-                return res;
-            } catch (err) {
-                const cached = await cache.match(e.request);
-                if (cached) return cached;
-                throw err;
-            }
-        })());
-        return;
-    }
+    // Precio y gráfico de Bitcoin NO pasan por esta caché: la propia
+    // aplicación guarda la última copia con su hora y avisa de su
+    // antigüedad. Servirlos desde aquí los haría parecer recién traídos.
 
     if (url.origin !== self.location.origin) return;
     const scope = new URL('./', self.location.href).pathname;
