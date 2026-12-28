@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.1 · 27-12-2026';
+    window.APP_VERSION = '26.2 · 28-12-2026';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -2994,7 +2994,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.1 · 27-12-2026</div>
+        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.2 · 28-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -3182,6 +3182,103 @@ window.AppLog = (function() {
         dump: () => buffer.slice(),
         // Para copiar todo el log (soporte): AppLog.exportar()
         exportar: () => JSON.stringify(buffer, null, 2)
+    };
+})();
+// ============================================================
+// 🧩 26.2 · ESPACIO PROPIO DE CUENTAS (separado de cuentas/pruebas)
+// Cuentas y pruebas comparten origen, así que hasta la 26.1
+// compartían PIN, huella, intentos, journal, tumbas y copia local.
+// Desde la 26.2 TODA clave de esta copia lleva sufijo ':cuentas' y
+// las bases IndexedDB llevan sufijo '-cuentas'. Migración: si solo
+// existen las claves viejas compartidas, Cuentas las COPIA a las
+// suyas la primera vez SIN borrar las viejas, para que pruebas
+// pueda adoptar las suyas y Dani entre con el mismo PIN de siempre.
+// Excepciones deliberadas: la huella vieja NO se adopta (la
+// credencial WebAuthn compartida no se puede separar con seguridad:
+// se entra con PIN y se reactiva la huella una vez en Ajustes) y el
+// journal/buzón viejo en claro NO se copia tal cual (SyncSeguro lo
+// adopta solo si su identidad cuenta+archivo coincide con la de
+// Cuentas; si no, lo archiva cifrado y no lo aplica).
+// ============================================================
+window.Cuentas262 = (function() {
+    const SUFIJO = ':cuentas';
+    const CLAVES = {
+        pin: 'aidanai_pw_v3' + SUFIJO,
+        intentos: 'aidanai_pin_intentos' + SUFIJO,
+        huella: 'aidanai_huella_v1' + SUFIJO,
+        journal: 'aidanai_journal_v2' + SUFIJO,
+        journalArchivoPrefijo: 'aidanai_journal_archivado' + SUFIJO + ':',
+        buzon: 'aidanai_buzon' + SUFIJO,
+        borrados: 'aidanai_borrados' + SUFIJO,
+        borradosFijos: 'aidanai_borrados_fijos' + SUFIJO,
+        borradosCartera: 'aidanai_borrados_cartera' + SUFIJO,
+        borradosHistorico: 'aidanai_borrados_historico' + SUFIJO,
+        vaciadoTotal: 'aidanai_vaciado_total' + SUFIJO,
+        cuenta: 'aidanai_account_id' + SUFIJO,
+        archivoPrefijo: 'aidanai_file_id' + SUFIJO + ':',
+        backupPrefijo: 'aidanai_backup_folder_id' + SUFIJO + ':',
+        ultimaPestana: 'aidanai_last_tab' + SUFIJO,
+        ultimoUsuario: 'aidanai_ultimo_usuario' + SUFIJO,
+        ultimaCuentaConcepto: 'aidanai_ultima_cuenta_concepto' + SUFIJO,
+        ultimoBackup: 'aidanai_ultimo_backup' + SUFIJO,
+        cfgPrefijo: 'cuentas_cfg' + SUFIJO + ':',
+        migracion: 'aidanai_migracion_262' + SUFIJO
+    };
+    const LEGADO = {
+        pin: 'aidanai_pw_v3', intentos: 'aidanai_pin_intentos',
+        huella: 'aidanai_huella_v1',
+        journal: 'aidanai_journal_v1', buzon: 'aidanai_buzon',
+        borrados: 'aidanai_borrados', borradosFijos: 'aidanai_borrados_fijos',
+        borradosCartera: 'aidanai_borrados_cartera',
+        cuenta: 'aidanai_account_id',
+        archivoPrefijo: 'aidanai_file_id:',
+        backupPrefijo: 'aidanai_backup_folder_id:',
+        ultimaPestana: 'aidanai_last_tab', ultimoUsuario: 'aidanai_ultimo_usuario',
+        ultimaCuentaConcepto: 'aidanai_ultima_cuenta_concepto',
+        ultimoBackup: 'aidanai_ultimo_backup', cfgPrefijo: 'cuentas_cfg_'
+    };
+    function copiarSiFalta(nueva, vieja) {
+        try {
+            if (localStorage.getItem(nueva) == null) {
+                const v = localStorage.getItem(vieja);
+                if (v != null) localStorage.setItem(nueva, v);
+            }
+        } catch (e) { /* sin localStorage: la app sigue con memoria */ }
+    }
+    function migrarClaves() {
+        [['pin','pin'],['intentos','intentos'],['borrados','borrados'],
+         ['borradosFijos','borradosFijos'],['borradosCartera','borradosCartera'],
+         ['cuenta','cuenta'],['ultimaPestana','ultimaPestana'],
+         ['ultimoUsuario','ultimoUsuario'],
+         ['ultimaCuentaConcepto','ultimaCuentaConcepto'],
+         ['ultimoBackup','ultimoBackup']].forEach(function(par) {
+            copiarSiFalta(CLAVES[par[0]], LEGADO[par[1]]);
+        });
+        // Claves con sufijo variable (cuenta/archivo/usuario): se
+        // copian todas las viejas a su equivalente propio.
+        try {
+            const viejas = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k) viejas.push(k);
+            }
+            viejas.forEach(function(k) {
+                if (k.indexOf(LEGADO.archivoPrefijo) === 0)
+                    copiarSiFalta(CLAVES.archivoPrefijo + k.slice(LEGADO.archivoPrefijo.length), k);
+                else if (k.indexOf(LEGADO.backupPrefijo) === 0)
+                    copiarSiFalta(CLAVES.backupPrefijo + k.slice(LEGADO.backupPrefijo.length), k);
+                else if (k.indexOf(LEGADO.cfgPrefijo) === 0)
+                    copiarSiFalta(CLAVES.cfgPrefijo + k.slice(LEGADO.cfgPrefijo.length), k);
+            });
+        } catch (e) { /* idem */ }
+    }
+    migrarClaves();
+    return {
+        SUFIJO: SUFIJO, COPIA: 'cuentas', ARCHIVO: 'aidanai-ctas.xlsx',
+        CLAVES: CLAVES, LEGADO: LEGADO, migrarClaves: migrarClaves,
+        dbCopia: 'aidanai-cuentas-copia-local-cuentas',
+        dbCopiaLegada: 'aidanai-cuentas-copia-local',
+        dbHuella: 'aidanai-huella-cuentas'
     };
 })();
 // ============================================================
@@ -3771,7 +3868,13 @@ window.sumarDinero = function(a, b) {
 };
 // --- HERRAMIENTA DE FUSIÓN DE DATOS (NUBE + MÓVIL) ---
 // NUEVO: SMART MERGE (Fusión Inteligente Fintech)
-window._TOMBSTONES_KEY = 'aidanai_borrados';
+window._TOMBSTONES_KEY = window.Cuentas262.CLAVES.borrados;
+window._claveBorrados = function(entidad) {
+    const C = window.Cuentas262.CLAVES;
+    return entidad === 'fijos' ? C.borradosFijos
+        : entidad === 'cartera' ? C.borradosCartera
+        : entidad === 'historico' ? C.borradosHistorico : C.borrados;
+};
 window._obtenerBorradosLocales = function() {
     try {
         const raw = JSON.parse(localStorage.getItem(window._TOMBSTONES_KEY) || '{}');
@@ -3873,7 +3976,9 @@ window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
     // 2. Cargamos la "verdad de la nube" como base (respetando borrados locales pendientes)
     movimientosNube.forEach(function(mov) {
         const idNube = String(mov.Id || mov.id || '');
-        if (idNube && (!borrados[idNube] || idsLocales.has(idNube))) {
+        // 26.2: un borrado registrado gana; no resucita por venir
+        // también en la copia local (deshacer quita la tumba).
+        if (idNube && !borrados[idNube]) {
             mapaFusionado.set(idNube, mov);
         }
     });
@@ -3882,7 +3987,7 @@ window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
     // Si es un ID nuevo (un gasto recién creado), simplemente lo añade al final.
     movimientosLocales.forEach(function(movLocal) {
         const idLocal = String(movLocal.Id || movLocal.id || '');
-        if (idLocal) {
+        if (idLocal && !borrados[idLocal]) {
             mapaFusionado.set(idLocal, movLocal);
         }
     });
@@ -3913,8 +4018,15 @@ window.fusionarMovimientos = function(movimientosNube, movimientosLocales) {
 // journal en localStorage de este dispositivo.
 // ============================================================
 window.SyncSeguro = (function() {
-    const JOURNAL_KEY = 'aidanai_journal_v1';
-    const BUZON_KEY = 'aidanai_buzon';
+    // 26.2: journal propio de Cuentas, CIFRADO con clave derivada
+    // del PIN (nunca en claro) y atado a identidad copia+cuenta+
+    // archivo. El journal/buzón viejo compartido en claro solo se
+    // adopta si su base coincide con la cuenta/archivo de Cuentas;
+    // si no, se archiva cifrado y no se aplica (ver cargarJournal).
+    const JOURNAL_KEY = window.Cuentas262.CLAVES.journal;
+    const BUZON_KEY = window.Cuentas262.CLAVES.buzon;
+    const LEGADO_JOURNAL_KEY = window.Cuentas262.LEGADO.journal;
+    const LEGADO_BUZON_KEY = window.Cuentas262.LEGADO.buzon;
     // 🛡️ GUARDA DE ESQUEMA (v19): schemaVersion de _meta que esta app
     // sabe leer y escribir. Si el Excel leído trae una mayor, lo ha
     // guardado una versión más nueva: no se guarda nada encima (se
@@ -3982,7 +4094,7 @@ window.SyncSeguro = (function() {
         if (entidad === 'cartera') {
             const p = (typeof window.sanitizarPosicionCartera === 'function')
                 ? window.sanitizarPosicionCartera(reg) : reg;
-            const precioVivo = /^BINANCE (BTC|ETH|LINK|ZEC)\/EUR$/.test(_txt(p.precioFuente)); // v21
+            const precioVivo = _txt(p.ticker) === 'BTC' && /^BINANCE BTC\/EUR$/.test(_txt(p.precioFuente)); // 26.2: automático solo BTC; el resto es manual y su precio sí cuenta
             return [
                 _txt(p.ticker), _txt(p.nombre), _txt(p.tipo), _txt(p.cuenta),
                 Number(p.cantidad) || 0, _cents(p.precioCompra),
@@ -4032,7 +4144,7 @@ window.SyncSeguro = (function() {
                 cuentas: window.mapaCuentas || {},
                 conceptos: window.listaConceptosConfig || [],
                 beneficiarios: window.listaBeneficiariosConfig || [],
-                pinHash: (function() { try { return localStorage.getItem('aidanai_pw_v3') || ''; } catch (e) { return ''; } })()
+                pinHash: (function() { try { return localStorage.getItem(window.Cuentas262.CLAVES.pin) || ''; } catch (e) { return ''; } })()
             }
         };
     }
@@ -4053,6 +4165,8 @@ window.SyncSeguro = (function() {
             hashes: hashesEstado(est),
             configHash: hashConfig(est.config),
             configCuentas: Object.keys((est.config&&est.config.cuentas)||{}).length,
+            configConceptos: ((est.config&&est.config.conceptos)||[]).length, // 26.2
+            configBeneficiarios: ((est.config&&est.config.beneficiarios)||[]).length, // 26.2
             fijadaEn: Date.now()
         };
         return _base;
@@ -4102,60 +4216,81 @@ window.SyncSeguro = (function() {
     // nada, aunque el eTag sea válido. Borrarlo todo a mano, registro
     // a registro, sí pasa: cada borrado deja su tumba/journal.
     // El histórico no tiene borrado manual: vaciarlo siempre se bloquea.
+    function _tumbasEntidad(entidad) {
+        if (entidad === 'movimientos')
+            return (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {};
+        return (typeof window._obtenerBorradosLista === 'function' && window._claveBorrados)
+            ? window._obtenerBorradosLista(window._claveBorrados(entidad)) : {};
+    }
+    // 26.2 ANTI-VACIADO DURO: caída a cero o a la mitad o menos
+    // (ahora*2 <= base) de CUALQUIER entidad (movimientos, fijos,
+    // cartera, histórico y configuración) bloquea y exige
+    // confirmación explícita del llamador. Los borrados legítimos
+    // registrados (tumbas, deletes explícitos del journal o marca
+    // de vaciado intencionado) que explican la caída no disparan
+    // falso bloqueo: se descuentan de lo desaparecido antes de
+    // comparar. Ej.: 100→50 sin explicar bloquea; 100→50 con las
+    // 50 tumbas registradas pasa; cartera 19→1 bloquea.
     function verificarGuardadoSeguro(estado) {
         const bloqueos = [];
         if (!_base || !_base.hashes) return { ok: true, bloqueos };
         const est = estado || estadoActual();
         const opsJournal = leerJournal().ops;
-        const tumbasPorEntidad = {
-            movimientos: (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {},
-            fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {},
-            cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {},
-            historico: {}
-        };
         ENTIDADES.forEach(entidad => {
             const idsBase = Object.keys(_base.hashes[entidad] || {});
             if (!idsBase.length) return;
             const idsAhora = new Set((est[entidad] || []).map(r => claveDe(entidad, r)));
-            const borradosExplicitos = new Set(Object.keys(tumbasPorEntidad[entidad] || {}).map(String));
+            const explicitos = new Set(Object.keys(_tumbasEntidad(entidad) || {}).map(String));
             opsJournal.forEach(op => {
-                if (op.entidad === entidad && op.tipo === 'delete' && op.explicito) borradosExplicitos.add(String(op.id));
+                if (op.entidad === entidad && op.tipo === 'delete' && op.explicito) explicitos.add(String(op.id));
             });
+            const marca = obtenerMarcaVaciado(entidad);
+            if (marca) (marca.ids || []).forEach(id => explicitos.add(String(id)));
             const desaparecidos = idsBase.filter(id => !idsAhora.has(String(id)));
-            const sinExplicar = desaparecidos.filter(id => !borradosExplicitos.has(String(id)));
-            // v20: no solo el 0. Caída masiva sin borrados explícitos = bloqueo.
-            const umbral = Math.max(2, Math.floor(idsBase.length * 0.5));
-            if ((idsAhora.size === 0 && sinExplicar.length > 0) ||
-                (idsBase.length >= 4 && sinExplicar.length > umbral)) {
-                bloqueos.push({ entidad, enBase: idsBase.length, ahora: idsAhora.size, sinExplicar: sinExplicar.length });
+            const sinExplicar = desaparecidos.filter(id => !explicitos.has(String(id)));
+            const explicados = desaparecidos.length - sinExplicar.length;
+            const ajustado = idsAhora.size + explicados;
+            if (sinExplicar.length > 0 && ajustado * 2 <= idsBase.length) {
+                bloqueos.push({ entidad, enBase: idsBase.length, ahora: idsAhora.size,
+                    sinExplicar: sinExplicar.length, idsSinExplicar: sinExplicar });
             }
         });
-        // Config: perder todas las cuentas o más de la mitad sin explicación.
-        const cuentasBase = _base.configCuentas || 0;
-        const cuentasAhora = Object.keys((est.config && est.config.cuentas) || {}).length;
-        if (cuentasBase > 0 && (cuentasAhora === 0 || (cuentasBase >= 4 && cuentasAhora < cuentasBase * 0.5))) {
-            bloqueos.push({ entidad: 'config', enBase: cuentasBase, ahora: cuentasAhora });
-        }
+        // Configuración: cuentas, conceptos y beneficiarios, misma regla.
+        [['config', _base.configCuentas || 0, Object.keys((est.config && est.config.cuentas) || {}).length],
+         ['config-conceptos', _base.configConceptos || 0, ((est.config && est.config.conceptos) || []).length],
+         ['config-beneficiarios', _base.configBeneficiarios || 0, ((est.config && est.config.beneficiarios) || []).length]
+        ].forEach(([entidad, enBase, ahora]) => {
+            if (enBase > 0 && ahora * 2 <= enBase && ahora < enBase) {
+                bloqueos.push({ entidad, enBase, ahora, sinExplicar: enBase - ahora, idsSinExplicar: [] });
+            }
+        });
         return { ok: bloqueos.length === 0, bloqueos };
     }
     // Fusión a tres bandas de una entidad. Devuelve {lista, conflictos}.
     // En conflicto se deja provisionalmente la versión local (o la
     // remota si local borró) y el llamador pide resolución.
-    function fusionarTresBandas(entidad, baseHashes, locales, remotos, tombstones) {
+    function fusionarTresBandas(entidad, baseHashes, locales, remotos, tombstones, opciones) {
         const baseH = baseHashes || {};
-        const tumbas = tombstones || {};
+        const tumbas = Object.assign({}, tombstones || {});
+        // 26.2: la marca de vaciado intencionado cuenta como tumba
+        // de cada id borrado a mano, aunque otro dispositivo toque
+        // el Excel después: esos registros no resucitan.
+        const marcaIds = (opciones && opciones.marcaIds) || [];
+        marcaIds.forEach(id => { tumbas[String(id)] = tumbas[String(id)] || Date.now(); });
         const mapaLocal = new Map(), mapaRemoto = new Map();
         (locales || []).forEach(r => { const id = claveDe(entidad, r); if (id) mapaLocal.set(id, r); });
         (remotos || []).forEach(r => { const id = claveDe(entidad, r); if (id) mapaRemoto.set(id, r); });
         const ids = new Set([...Object.keys(baseH), ...mapaLocal.keys(), ...mapaRemoto.keys(), ...Object.keys(tumbas)]);
         const lista = [], conflictos = [];
-        // 🛡️ ANTI-VACIADO: si local viene vacío pero la base tenía registros
-        // y la nube aún los tiene, es casi seguro un estado accidental
-        // (hoja ausente/renombrada, otra copia antigua), no un borrado
-        // intencionado de todo. Se conserva lo remoto; el borrado total
-        // legítimo se propaga guardando el Excel con la hoja vacía.
+        // 🛡️ ANTI-VACIADO: local vacío con base y nube con datos es
+        // sospechoso SOLO si los borrados no están registrados. Si
+        // cada id de la base tiene tumba/marca, fue un borrado total
+        // intencionado y se respeta (antes resucitaba entero).
+        const idsBase = Object.keys(baseH);
+        const vaciadoConfirmado = idsBase.length > 0 &&
+            idsBase.every(id => tumbas[String(id)]);
         const vaciadoLocalTotal = mapaLocal.size === 0 &&
-            Object.keys(baseH).length > 0 && mapaRemoto.size > 0;
+            idsBase.length > 0 && mapaRemoto.size > 0 && !vaciadoConfirmado;
         ids.forEach(id => {
             const enBase = id in baseH;
             const local = mapaLocal.get(id), remoto = mapaRemoto.get(id);
@@ -4171,17 +4306,22 @@ window.SyncSeguro = (function() {
             if (localBorrado) {
                 if (vaciadoLocalTotal && remoto) { lista.push(remoto); return; }
                 if (remoto && remotoTocado && enBase) {
+                    // Borrado local vs edición en nube: conflicto. Si
+                    // el borrado fue total confirmado, provisionalmente
+                    // NO resucita; Dani decide en el aviso.
                     conflictos.push({ entidad, id, local: null, remoto });
-                    lista.push(remoto); // provisional: no borrar sin preguntar
+                    if (!vaciadoConfirmado) lista.push(remoto);
                 }
                 return; // borrado local de algo no tocado en nube: no resucita
             }
             if (remotoBorrado) {
                 if (localTocado) {
-                    conflictos.push({ entidad, id, local, remoto: null });
-                    lista.push(local); // provisional
+                    // 26.2: edición local vs borrado en nube =
+                    // conflicto y el borrado en nube gana salvo
+                    // decisión explícita; provisionalmente ausente.
+                    conflictos.push({ entidad, id, local, remoto: null, tipoConflicto: 'borrado-en-nube' });
                 }
-                return; // borrado remoto de algo no tocado local: no resucita
+                return; // borrado remoto: no resucita
             }
             if (local && remoto) {
                 const hL = hashRegistro(entidad, local), hR = hashRegistro(entidad, remoto);
@@ -4190,7 +4330,7 @@ window.SyncSeguro = (function() {
                     conflictos.push({ entidad, id, local, remoto });
                     lista.push(local); // provisional
                 } else if (localTocado) lista.push(local);
-                else lista.push(remoto); // edición remota no tocada local: se conserva
+                else lista.push(remoto);
                 return;
             }
             if (local) lista.push(local);
@@ -4206,54 +4346,288 @@ window.SyncSeguro = (function() {
         return { config: localTocada ? configLocal : configRemota, conflicto: false };
     }
 
-    // ---------- Journal durable de operaciones pendientes ----------
+    // ---------- Journal durable CIFRADO e identificado (26.2) ----------
+    // En disco solo vive un sobre AES-GCM con clave derivada del
+    // PIN (PBKDF2, como la copia local): sin PIN no se lee nada y
+    // nunca se desbloquea sin pedirlo. En memoria, tras desbloquear,
+    // vive descifrado (_journalCache) para la API síncrona de
+    // siempre; cada escritura se cifra y se persiste en cadena.
+    // El journal lleva identidad {copia:'cuentas', archivo, cuenta,
+    // fileId, origen}: si no coincide con los datos que se cargan,
+    // no se aplica; se archiva cifrado con aviso y nunca se mezcla.
     function _clonar(obj) {
         return JSON.parse(JSON.stringify(obj, (k, v) => v instanceof Date ? v.toISOString() : v));
     }
-    function leerJournal() {
-        let journal = null;
-        try { journal = JSON.parse(localStorage.getItem(JOURNAL_KEY) || 'null'); } catch (e) { journal = null; }
-        if (!journal || !Array.isArray(journal.ops)) journal = { version: 1, ops: [], base: null };
-        // Migración del buzón antiguo: filas sueltas -> operaciones upsert.
-        try {
-            const buzon = JSON.parse(localStorage.getItem(BUZON_KEY) || '[]');
-            if (Array.isArray(buzon) && buzon.length) {
-                buzon.forEach(fila => {
-                    const id = String(fila.id || fila.ID || '');
-                    if (id && !journal.ops.some(op => op.entidad === 'movimientos' && String(op.id) === id)) {
-                        journal.ops.push({ entidad: 'movimientos', tipo: 'upsert', id, registro: _clonar(fila), legacy: true });
-                    }
-                });
-            }
-        } catch (e) { /* buzón ilegible: se ignora, no se inventan datos */ }
-        return journal;
+    let _journalCache = null;      // journal descifrado en memoria
+    let _journalCargado = false;   // true tras cargarJournal() con PIN
+    let _journalCargaPromise = null;
+    let _claveJournal = null;      // CryptoKey derivada del PIN
+    let _saltJournal = null;       // Uint8Array
+    let _escrituraJournal = Promise.resolve();
+    const _enc262 = new TextEncoder(), _dec262 = new TextDecoder();
+    const _b64_262 = (buf) => { const b = new Uint8Array(buf); let t = '';
+        for (let i = 0; i < b.length; i += 0x8000) t += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+        return btoa(t); };
+    const _unb64_262 = (txt) => Uint8Array.from(atob(txt), c => c.charCodeAt(0));
+    function _pinSesion() {
+        try { return window._pinSesion262 || ''; } catch (e) { return ''; }
     }
+    function identidadDeBase(base) {
+        return { copia: 'cuentas', archivo: window.Cuentas262.ARCHIVO,
+            accountId: (base && base.accountId) || null,
+            fileId: (base && base.fileId) || null,
+            origen: (base && base.origen) || null };
+    }
+    function identidadCompatible(identidad, meta) {
+        if (!identidad || identidad.copia !== 'cuentas') return false;
+        if (!meta) return false;
+        if (identidad.origen && meta.origen && identidad.origen !== meta.origen) return false;
+        if (identidad.accountId && meta.accountId &&
+            String(identidad.accountId) !== String(meta.accountId)) return false;
+        if (identidad.fileId && meta.fileId &&
+            String(identidad.fileId) !== String(meta.fileId)) return false;
+        // Journal de nube con archivo conocido no se mezcla con una
+        // carga sin archivo identificado, ni al revés.
+        if (!!identidad.fileId !== !!(meta && meta.fileId) &&
+            (identidad.origen === 'nube' || meta.origen === 'nube')) return false;
+        return true;
+    }
+    async function _derivarClaveJournal(pin, salt) {
+        const material = await crypto.subtle.importKey('raw', _enc262.encode(String(pin)), 'PBKDF2', false, ['deriveKey']);
+        return crypto.subtle.deriveKey(
+            { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
+            material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    }
+    async function _cifrarSobre(obj) {
+        const pin = _pinSesion();
+        if (!pin) throw new Error('Hace falta tu PIN para guardar el registro pendiente.');
+        if (!_claveJournal || !_saltJournal) {
+            _saltJournal = crypto.getRandomValues(new Uint8Array(16));
+            _claveJournal = await _derivarClaveJournal(pin, _saltJournal);
+        }
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, _claveJournal,
+            _enc262.encode(JSON.stringify(obj)));
+        return { version: 2, copia: 'cuentas', cifrado: true,
+            salt: _b64_262(_saltJournal), iv: _b64_262(iv), ct: _b64_262(ct),
+            actualizadoEn: Date.now() };
+    }
+    async function _descifrarSobre(sobre, pin) {
+        const salt = _unb64_262(sobre.salt);
+        const clave = await _derivarClaveJournal(pin, salt);
+        const plano = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: _unb64_262(sobre.iv) }, clave, _unb64_262(sobre.ct));
+        _claveJournal = clave; _saltJournal = salt;
+        return JSON.parse(_dec262.decode(plano));
+    }
+    function _hayJournalAlmacenado() {
+        try { return !!localStorage.getItem(JOURNAL_KEY); } catch (e) { return false; }
+    }
+    function _journalVacio() {
+        return { version: 2, ops: [], base: null, identidad: null };
+    }
+    function leerJournal() {
+        if (_journalCache) return _journalCache;
+        const vacio = _journalVacio();
+        if (_hayJournalAlmacenado()) vacio._sinDescifrar = true;
+        return vacio;
+    }
+    function _persistirJournal() {
+        const foto = _journalCache ? _clonar(_journalCache) : null;
+        _escrituraJournal = _escrituraJournal.then(async () => {
+            try {
+                if (!foto || !foto.ops || !foto.ops.length) {
+                    localStorage.removeItem(JOURNAL_KEY);
+                    return true;
+                }
+                const sobre = await _cifrarSobre(foto);
+                localStorage.setItem(JOURNAL_KEY, JSON.stringify(sobre));
+                return true;
+            } catch (e) {
+                if (typeof notify === 'function') notify('⚠️ No se pudo guardar cifrado el registro de cambios pendientes. Guarda en la nube o libera espacio antes de cerrar.', 'error');
+                if (window.AppLog) window.AppLog.warn('SyncSeguro.journalCifrado', e);
+                return false;
+            }
+        });
+        return _escrituraJournal;
+    }
+    function esperarJournal() { return _escrituraJournal; }
     function escribirJournal(journal) {
-        try {
-            if (!journal.ops.length) localStorage.removeItem(JOURNAL_KEY);
-            else localStorage.setItem(JOURNAL_KEY, JSON.stringify(journal));
-            return true;
-        } catch (e) {
-            // Cuota llena: avisar siempre, nunca silenciar.
-            if (typeof notify === 'function') notify('⚠️ No cabe el registro de cambios pendientes en este dispositivo. Guarda en la nube o libera espacio antes de cerrar.', 'error');
-            if (window.AppLog) window.AppLog.warn('SyncSeguro.journalCuota', e);
+        // Nunca pisar un journal cifrado aún sin descifrar (sin PIN
+        // no se sabe qué pendientes hay): se conserva intacto.
+        if (!_journalCargado && _hayJournalAlmacenado() && !(journal && journal._forzar)) {
             return false;
         }
+        _journalCache = journal && Array.isArray(journal.ops) ? journal : _journalVacio();
+        if (_journalCache.base && !_journalCache.identidad)
+            _journalCache.identidad = identidadDeBase(_journalCache.base);
+        _persistirJournal();
+        return true;
     }
     function hayPendientes() {
-        try { return leerJournal().ops.length > 0; } catch (e) { return false; }
+        try {
+            if (_journalCache) return _journalCache.ops.length > 0;
+            return _hayJournalAlmacenado();
+        } catch (e) { return false; }
+    }
+    // Archiva un journal/buzón apartado, siempre cifrado con el PIN.
+    async function _archivarObjeto(obj, motivo) {
+        const claveArchivo = window.Cuentas262.CLAVES.journalArchivoPrefijo + Date.now();
+        const paquete = { archivadoEn: new Date().toISOString(), motivo: motivo || '', contenido: obj };
+        const sobre = await _cifrarSobre(paquete);
+        localStorage.setItem(claveArchivo, JSON.stringify(sobre));
+        return claveArchivo;
+    }
+    function archivarJournal(motivo) {
+        const actual = _journalCache;
+        _journalCache = _journalVacio();
+        _escrituraJournal = _escrituraJournal.then(async () => {
+            try {
+                if (actual && actual.ops && actual.ops.length)
+                    await _archivarObjeto(actual, motivo || 'archivado a mano');
+                localStorage.removeItem(JOURNAL_KEY);
+                return true;
+            } catch (e) {
+                if (window.AppLog) window.AppLog.warn('SyncSeguro.archivarJournal', e);
+                return false;
+            }
+        });
+        return _escrituraJournal;
+    }
+    function _avisarApartado(texto) {
+        if (typeof notify === 'function') notify(texto, 'warning');
+    }
+    // Carga y descifra el journal tras desbloquear con PIN. Migra el
+    // journal/buzón viejo en claro: se adopta solo si su base es la
+    // cuenta+archivo de Cuentas; en cualquier otro caso (otra
+    // cuenta, otro archivo o sin identidad) se archiva cifrado con
+    // aviso y NO se aplica. Las claves viejas no se borran, para
+    // que pruebas haga su propia migración; una marca propia evita
+    // re-archivar lo mismo en cada apertura.
+    function cargarJournal() {
+        if (_journalCargado) return Promise.resolve(_journalCache);
+        if (_journalCargaPromise) return _journalCargaPromise;
+        _journalCargaPromise = (async () => {
+            const pin = _pinSesion();
+            if (!pin) { _journalCargaPromise = null; return null; } // sin PIN, nada se abre
+            try {
+                const crudo = localStorage.getItem(JOURNAL_KEY);
+                if (crudo) {
+                    const sobre = JSON.parse(crudo);
+                    if (sobre && sobre.cifrado && sobre.ct) {
+                        try {
+                            const obj = await _descifrarSobre(sobre, pin);
+                            _journalCache = (obj && Array.isArray(obj.ops)) ? obj : _journalVacio();
+                        } catch (e) {
+                            // PIN distinto al que cifró el registro (p.
+                            // ej. clave perdida y PIN nuevo): se aparta
+                            // cifrado tal cual, no se aplica ni se pierde.
+                            try { localStorage.setItem(
+                                window.Cuentas262.CLAVES.journalArchivoPrefijo + Date.now(), crudo); } catch (_) {}
+                            localStorage.removeItem(JOURNAL_KEY);
+                            _journalCache = _journalVacio();
+                            _avisarApartado('⚠️ Había cambios pendientes cifrados con otro PIN: quedan archivados en este móvil y no se han aplicado.');
+                        }
+                    } else {
+                        await _archivarObjeto(sobre, 'journal propio sin cifrar (inesperado)');
+                        localStorage.removeItem(JOURNAL_KEY);
+                        _journalCache = _journalVacio();
+                    }
+                    _journalCargado = true;
+                    return _journalCache;
+                }
+                // Sin journal propio: mirar el viejo compartido en claro.
+                let legado = null, buzon = [];
+                try { legado = JSON.parse(localStorage.getItem(LEGADO_JOURNAL_KEY) || 'null'); } catch (e) {}
+                try { buzon = JSON.parse(localStorage.getItem(LEGADO_BUZON_KEY) || '[]'); } catch (e) {}
+                const hayLegado = (legado && Array.isArray(legado.ops) && legado.ops.length) ||
+                    (Array.isArray(buzon) && buzon.length);
+                _journalCache = _journalVacio();
+                if (hayLegado && !localStorage.getItem(window.Cuentas262.CLAVES.migracion)) {
+                    const cuentaConocida = localStorage.getItem(window.Cuentas262.CLAVES.cuenta);
+                    const archivoConocido = cuentaConocida
+                        ? localStorage.getItem(window.Cuentas262.CLAVES.archivoPrefijo + cuentaConocida) : null;
+                    const baseLegada = legado && legado.base;
+                    const esDeCuentas = !!(baseLegada && baseLegada.origen === 'nube' &&
+                        cuentaConocida && archivoConocido &&
+                        String(baseLegada.accountId || '') === String(cuentaConocida) &&
+                        String(baseLegada.fileId || '') === String(archivoConocido));
+                    if (esDeCuentas) {
+                        _journalCache = { version: 2, actualizadoEn: legado.actualizadoEn || Date.now(),
+                            base: baseLegada, identidad: identidadDeBase(baseLegada),
+                            ops: legado.ops.filter(op => !op.legacy) };
+                        _avisarApartado('🔐 Tus cambios pendientes de antes quedan ahora cifrados con tu PIN en Cuentas.');
+                    }
+                    if (!esDeCuentas || (Array.isArray(buzon) && buzon.length)) {
+                        await _archivarObjeto(
+                            { journalLegado: esDeCuentas ? null : legado, buzonLegado: buzon },
+                            'pendientes antiguos sin identidad de Cuentas (otra cuenta/archivo o buzón sin identificar)');
+                        _avisarApartado('⚠️ Había cambios pendientes antiguos sin identificar (de otra cuenta, archivo o copia): quedan archivados cifrados en este móvil y no se han mezclado con tus datos.');
+                    }
+                    try { localStorage.setItem(window.Cuentas262.CLAVES.migracion, String(Date.now())); } catch (e) {}
+                }
+                _journalCargado = true;
+                if (_journalCache.ops.length) _persistirJournal();
+                return _journalCache;
+            } catch (e) {
+                if (window.AppLog) window.AppLog.warn('SyncSeguro.cargarJournal', e);
+                _journalCache = _journalCache || _journalVacio();
+                _journalCargado = true;
+                return _journalCache;
+            } finally { _journalCargaPromise = null; }
+        })();
+        return _journalCargaPromise;
+    }
+    // Al cambiar el PIN, el registro pendiente se vuelve a cifrar
+    // con el PIN nuevo (misma idea que la copia local).
+    async function reCifrarConPin(pinNuevo) {
+        if (!_journalCargado) return false;
+        _saltJournal = crypto.getRandomValues(new Uint8Array(16));
+        _claveJournal = await _derivarClaveJournal(pinNuevo, _saltJournal);
+        await _persistirJournal();
+        return true;
+    }
+    // Marca de vaciado intencionado: ids borrados a mano en un
+    // borrado total confirmado. Vive fuera del journal (no cuenta
+    // como pendiente) y la fusión la respeta aunque otro
+    // dispositivo toque el Excel. Caduca a los 30 días.
+    function registrarMarcaVaciado(entidad, ids, base) {
+        try {
+            const clave = window.Cuentas262.CLAVES.vaciadoTotal;
+            let mapa = {};
+            try { mapa = JSON.parse(localStorage.getItem(clave) || '{}'); } catch (e) { mapa = {}; }
+            mapa[entidad] = { ids: (ids || []).map(String), fecha: Date.now(),
+                identidad: identidadDeBase(base || _base) };
+            localStorage.setItem(clave, JSON.stringify(mapa));
+        } catch (e) { /* la tumba de cada id sigue protegiendo */ }
+    }
+    function obtenerMarcaVaciado(entidad) {
+        try {
+            const mapa = JSON.parse(localStorage.getItem(window.Cuentas262.CLAVES.vaciadoTotal) || '{}');
+            const marca = mapa && mapa[entidad];
+            if (!marca || !Array.isArray(marca.ids)) return null;
+            if (Date.now() - (Number(marca.fecha) || 0) > 30 * 24 * 60 * 60 * 1000) return null;
+            if (!marca.identidad || marca.identidad.copia !== 'cuentas') return null;
+            return marca;
+        } catch (e) { return null; }
     }
     // Recalcula el journal como diff estado actual vs base.
     // Tras un guardado confirmado se llama con la base ya actualizada:
     // lo que quede en el diff es exactamente lo no confirmado.
     function actualizarJournalDesdeEstado(estado) {
         if (!_base) return leerJournal(); // sin base no se inventan operaciones
-        const previo = leerJournal();
-        if (previo.ops.length && previo.base &&
-            (previo.base.origen !== _base.origen ||
-             String(previo.base.fileId || '') !== String(_base.fileId || '') ||
-             String(previo.base.accountId || '') !== String(_base.accountId || ''))) {
-            return previo; // pendientes de otra procedencia: no se pisan
+        if (!_journalCargado && _hayJournalAlmacenado()) return leerJournal(); // sin descifrar, no pisar
+        let previo = leerJournal();
+        // 26.2: pendientes de otra cuenta/archivo/copia no se mezclan
+        // ni bloquean para siempre: se archivan cifrados con aviso.
+        if (previo.ops.length && !identidadCompatible(previo.identidad, _base)) {
+            const apartado = previo;
+            _journalCache = _journalVacio();
+            _escrituraJournal = _escrituraJournal.then(async () => {
+                try { await _archivarObjeto(apartado, 'pendientes de otra cuenta/archivo/copia'); } catch (e) {}
+            });
+            _avisarApartado('⚠️ Había cambios pendientes de otra cuenta o archivo: quedan archivados cifrados en este móvil y no se han mezclado con tus datos.');
+            previo = _journalVacio();
         }
         const opsConflictoPrevias = (previo.ops || []).filter(op => op.estado === 'conflicto');
         const est = estado || estadoActual();
@@ -4265,61 +4639,52 @@ window.SyncSeguro = (function() {
             [...cambios[entidad].creados, ...cambios[entidad].editados].forEach(id => {
                 ops.push({ entidad, tipo: 'upsert', id, creadoEn: Date.now(), registro: _clonar(porId.get(id)), baseHash: ((_base.hashes[entidad]||{})[id] || null) });
             });
-            // 🛡️ ANTI-VACIADO: nunca convertir en deletes durables el
-            // borrado del 100% de una entidad que tenía registros en la
-            // base. Un estado vacío accidental (hoja ausente, carga
-            // fallida) generaría deletes que se reaplicarían en cada
-            // arranque y reborrarían incluso un Excel restaurado.
-            // El borrado total legítimo no necesita el journal: se
-            // propaga al guardar el Excel completo con la hoja vacía.
             const totalBaseEntidad = Object.keys((_base.hashes || {})[entidad] || {}).length;
             const borradoTotalEntidad = totalBaseEntidad > 0 &&
                 cambios[entidad].borrados.length >= totalBaseEntidad &&
                 !(est[entidad] || []).length;
-            const tumbasTot = entidad==='movimientos' && typeof window._obtenerBorradosLocales==='function' ? window._obtenerBorradosLocales()
-                : entidad==='fijos' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_fijos')
-                : entidad==='cartera' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
-            const borradoTotalExplicito = borradoTotalEntidad && cambios[entidad].borrados.every(id => tumbasTot[id]);
+            const tumbasEnt = _tumbasEntidad(entidad);
+            const marca = obtenerMarcaVaciado(entidad);
+            const marcaIds = new Set(marca ? marca.ids.map(String) : []);
+            const explicado = id => !!(tumbasEnt[id] || marcaIds.has(String(id)));
+            const borradoTotalExplicito = borradoTotalEntidad &&
+                cambios[entidad].borrados.every(explicado);
             if (borradoTotalExplicito) {
-                // v21: borrado total hecho a mano, uno a uno y confirmado:
-                // se journaliza marcado para que no resucite al reabrir sin conexión.
+                // 26.2: borrado total a mano y confirmado: tumbas +
+                // marca de vaciado intencionado + deletes marcados.
+                // La fusión lo respeta aunque otro dispositivo toque
+                // el Excel; no resucita.
+                registrarMarcaVaciado(entidad, cambios[entidad].borrados, _base);
                 cambios[entidad].borrados.forEach(id => ops.push({ entidad, tipo: 'delete', id, creadoEn: Date.now(), explicito: true, borradoTotalConfirmado: true, baseHash: ((_base.hashes[entidad]||{})[id] || null) }));
             } else if (borradoTotalEntidad) {
                 if (typeof notify === 'function' && !(window._avisoBorradoTotalJournal || {})[entidad]) {
                     window._avisoBorradoTotalJournal = window._avisoBorradoTotalJournal || {};
                     window._avisoBorradoTotalJournal[entidad] = true;
-                    notify('🛡️ Protección anti-vaciado: no se ha registrado el borrado total de ' + entidad + '. Si era intencionado, guarda en la nube para propagarlo.', 'warning');
+                    notify('🛡️ Protección anti-vaciado: no se ha registrado el borrado total de ' + entidad + '. Si era intencionado, guarda y confírmalo en el aviso.', 'warning');
                 }
             } else {
-                const tumbasEnt = entidad==='movimientos' && typeof window._obtenerBorradosLocales==='function' ? window._obtenerBorradosLocales()
-                    : entidad==='fijos' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_fijos')
-                    : entidad==='cartera' && typeof window._obtenerBorradosLista==='function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
-                const sinTumba = cambios[entidad].borrados.filter(id => !tumbasEnt[id]);
-                const caidaMasiva = totalBaseEntidad >= 4 && sinTumba.length > Math.max(2, Math.floor(totalBaseEntidad*0.5));
+                // 26.2: caída a la mitad o menos sin explicar no se
+                // journaliza como deletes durables.
+                const sinExplicar = cambios[entidad].borrados.filter(id => !explicado(id));
+                const explicados = cambios[entidad].borrados.length - sinExplicar.length;
+                const ajustado = (est[entidad] || []).length + explicados;
+                const caidaMasiva = totalBaseEntidad > 0 && sinExplicar.length > 0 &&
+                    ajustado * 2 <= totalBaseEntidad;
                 cambios[entidad].borrados.forEach(id => {
-                    if (caidaMasiva && !tumbasEnt[id]) return; // v20: no journalizar caída masiva inexplicada
-                    ops.push({ entidad, tipo: 'delete', id, creadoEn: Date.now(), explicito: !!tumbasEnt[id], baseHash: ((_base.hashes[entidad]||{})[id] || null) });
+                    if (caidaMasiva && !explicado(id)) return;
+                    ops.push({ entidad, tipo: 'delete', id, creadoEn: Date.now(), explicito: explicado(id), baseHash: ((_base.hashes[entidad]||{})[id] || null) });
                 });
-                if (caidaMasiva && typeof notify === 'function') notify('🛡️ Protección anti-vaciado: caída masiva de ' + entidad + ' sin borrados explícitos; no se ha registrado.', 'warning');
+                if (caidaMasiva && typeof notify === 'function') notify('🛡️ Protección anti-vaciado: ' + entidad + ' caería a la mitad o menos sin borrados registrados; no se ha registrado esa caída.', 'warning');
             }
         });
         if (cambios.config) ops.push({ entidad: 'config', tipo: 'config', id: 'config', registro: _clonar(configCanonica(est.config)), baseHash: _base.configHash || null });
-        // Conserva operaciones legacy del buzón que aún no están en el estado.
-        leerJournal().ops.filter(op => op.legacy).forEach(op => {
-            const yaEsta = ops.some(o => o.entidad === op.entidad && String(o.id) === String(op.id));
-            const enEstado = (est[op.entidad] || []).some(r => claveDe(op.entidad, r) === String(op.id));
-            if (!yaEsta && !enEstado) ops.push(op);
-        });
         const journal = {
-            version: 1, actualizadoEn: Date.now(),
+            version: 2, actualizadoEn: Date.now(),
             base: { accountId: _base.accountId, fileId: _base.fileId, eTag: _base.eTag, origen: _base.origen },
+            identidad: identidadDeBase(_base),
             ops: ops.concat(opsConflictoPrevias.filter(opc => !ops.some(o => o.entidad===opc.entidad && String(o.id)===String(opc.id))))
         };
-        const journalEscrito = escribirJournal(journal);
-        // El buzón antiguo queda absorbido solo si el journal cupo.
-        if (journalEscrito) {
-            try { localStorage.removeItem(BUZON_KEY); } catch (e) {}
-        }
+        escribirJournal(journal);
         return journal;
     }
     function _revivir(entidad, registro) {
@@ -4347,27 +4712,42 @@ window.SyncSeguro = (function() {
         }
         return r;
     }
-    // Aplica las operaciones del journal sobre un estado recién cargado.
-    // Solo si el journal pertenece a esa misma base (cuenta/archivo) o
-    // es legacy; si no, no se mezcla con datos de otra procedencia.
+    // Aplica las operaciones del journal sobre un estado recién
+    // cargado. 26.2: solo si la identidad (copia+cuenta+archivo)
+    // coincide con la carga; si no, se archiva cifrado con aviso y
+    // no se aplica nada. Una edición pendiente de un registro
+    // borrado en la nube es conflicto y no resucita.
     function aplicarJournal(estado, metaCarga) {
         const journal = leerJournal();
-        if (!journal.ops.length) return { aplicadas: 0, omitidas: 0 };
-        const jb = journal.base;
-        const compatible = !jb || !metaCarga ||
-            ((jb.origen === metaCarga.origen) &&
-             (!jb.fileId || !metaCarga.fileId || String(jb.fileId) === String(metaCarga.fileId)) &&
-             (!jb.accountId || !metaCarga.accountId || String(jb.accountId) === String(metaCarga.accountId)));
-        let opsAplicables = compatible ? journal.ops : journal.ops.filter(op => op.legacy);
-        if (!opsAplicables.length) {
-            return { aplicadas: 0, omitidas: journal.ops.length };
+        // Marca de vaciado intencionado de esta misma identidad:
+        // esos ids no vuelven aunque el Excel los traiga.
+        let marcaAplicadas = 0;
+        if (metaCarga) {
+            ENTIDADES.forEach(entidad => {
+                const marca = obtenerMarcaVaciado(entidad);
+                if (!marca || !identidadCompatible(marca.identidad, metaCarga)) return;
+                const idsMarca = new Set(marca.ids.map(String));
+                const antes = (estado[entidad] || []).length;
+                estado[entidad] = (estado[entidad] || []).filter(r => !idsMarca.has(claveDe(entidad, r)));
+                marcaAplicadas += antes - estado[entidad].length;
+            });
         }
-        // 🛡️ ANTI-VACIADO (recuperación): si el journal trae deletes que
-        // cubren TODOS los registros conocidos de una entidad (2 o más),
-        // se descartan y se limpian del journal en vez de reaplicarlos.
-        // Así, restaurar una copia buena del Excel en OneDrive no se
-        // vuelve a borrar sola al abrir la app. Conservador: un único
-        // delete pendiente sí se respeta (borrado legítimo de 1 registro).
+        if (!journal.ops.length) return { aplicadas: marcaAplicadas, omitidas: 0, conflictos: 0 };
+        if (!metaCarga) {
+            // Sin identidad de carga no se mezcla ni se archiva aún:
+            // se conserva para cuando se sepa de qué archivo es.
+            return { aplicadas: marcaAplicadas, omitidas: journal.ops.length, conflictos: 0 };
+        }
+        if (!identidadCompatible(journal.identidad, metaCarga)) {
+            const n = journal.ops.length;
+            archivarJournal('pendientes de otra cuenta/archivo/copia');
+            _avisarApartado('⚠️ Había ' + n + ' cambio(s) pendiente(s) de otra cuenta o archivo: quedan archivados cifrados en este móvil y no se han mezclado con estos datos.');
+            return { aplicadas: marcaAplicadas, omitidas: n, conflictos: 0, archivadas: n };
+        }
+        let opsAplicables = journal.ops.slice();
+        // Anti-vaciado en recuperación: deletes que cubren todo sin
+        // confirmación se descartan; el borrado total confirmado
+        // (tumbas/marca) sí se aplica.
         let deletesTotalesDescartados = 0;
         ENTIDADES.forEach(entidad => {
             const listaEntidad = estado[entidad] || [];
@@ -4378,9 +4758,10 @@ window.SyncSeguro = (function() {
             if (idsDelete.size < 2) return;
             const cubreTodo = listaEntidad.every(r => idsDelete.has(claveDe(entidad, r)));
             if (!cubreTodo) return;
+            const marca = obtenerMarcaVaciado(entidad);
             const confirmado = opsAplicables.filter(op => op.entidad === entidad && op.tipo === 'delete')
-                .every(op => op.borradoTotalConfirmado && op.explicito);
-            if (confirmado) return; // v21: borrado total legítimo confirmado, se aplica
+                .every(op => op.borradoTotalConfirmado && op.explicito) || !!marca;
+            if (confirmado) return;
             deletesTotalesDescartados += idsDelete.size;
             opsAplicables = opsAplicables.filter(op => !(op.entidad === entidad && op.tipo === 'delete'));
             journal.ops = journal.ops.filter(op => !(op.entidad === entidad && op.tipo === 'delete'));
@@ -4390,15 +4771,16 @@ window.SyncSeguro = (function() {
         });
         if (deletesTotalesDescartados) escribirJournal(journal);
         if (!opsAplicables.length) {
-            return { aplicadas: 0, omitidas: deletesTotalesDescartados };
+            return { aplicadas: marcaAplicadas, omitidas: deletesTotalesDescartados, conflictos: 0 };
         }
-        let aplicadas = 0, conflictos = 0;
+        let aplicadas = marcaAplicadas, conflictos = 0;
+        const jb = journal.base;
         const eTagDistinto = !!(jb && metaCarga && jb.eTag && metaCarga.eTag && String(jb.eTag) !== String(metaCarga.eTag));
         opsAplicables.forEach(op => {
             if (op.entidad === 'config') {
                 if (eTagDistinto && op.baseHash && hashConfig(estado.config) !== op.baseHash &&
                     hashConfig(estado.config) !== hashConfig({cuentas:Object.fromEntries(Object.entries((op.registro||{}).cuentas||{}).map(([n,v])=>[n,{tipo:v[0],esInversion:!!v[1]}])),conceptos:(op.registro||{}).conceptos||[],beneficiarios:(op.registro||{}).beneficiarios||[],pinHash:(op.registro||{}).pinHash||''})) {
-                    conflictos++; op.estado='conflicto'; return; // v20: no pisar config remota nueva
+                    conflictos++; op.estado='conflicto'; return;
                 }
                 const cfg = op.registro || {};
                 const cuentas = {};
@@ -4415,11 +4797,18 @@ window.SyncSeguro = (function() {
             }
             const lista = estado[op.entidad] || (estado[op.entidad] = []);
             const idx = lista.findIndex(r => claveDe(op.entidad, r) === String(op.id));
+            if (op.tipo !== 'delete' && idx < 0 && op.baseHash) {
+                // Existía en la base y ya no está en lo cargado:
+                // borrado en la nube. Conflicto, no resucita; solo
+                // vuelve si Dani lo elige en Sincronización.
+                conflictos++; op.estado = 'conflicto'; op.tipoConflicto = 'borrado-en-nube';
+                return;
+            }
             if (eTagDistinto && idx >= 0) {
                 const hashActual = hashRegistro(op.entidad, lista[idx]);
                 const hashOp = op.tipo === 'delete' ? null : hashRegistro(op.entidad, _revivir(op.entidad, op.registro));
                 const baseOk = op.baseHash ? hashActual === op.baseHash : false;
-                if (!baseOk && hashActual !== hashOp) { conflictos++; op.estado='conflicto'; return; } // v20: remoto cambió; no pisar
+                if (!baseOk && hashActual !== hashOp) { conflictos++; op.estado='conflicto'; return; }
             }
             if (op.tipo === 'delete') {
                 if (idx >= 0) lista.splice(idx, 1);
@@ -4431,8 +4820,8 @@ window.SyncSeguro = (function() {
             }
         });
         if (conflictos) escribirJournal(journal);
-        if (conflictos && typeof notify === 'function') notify('⚠️ ' + conflictos + ' cambio(s) en conflicto con OneDrive: no se han aplicado. Toca Resolver para elegir qué versión queda.', 'warning', { texto: 'Resolver', fn: () => { if (window.abrirPantallaSync) window.abrirPantallaSync(); } }); // v21
-        return { aplicadas, conflictos, omitidas: (journal.ops.length - opsAplicables.length) + deletesTotalesDescartados };
+        if (conflictos && typeof notify === 'function') notify('⚠️ ' + conflictos + ' cambio(s) en conflicto con OneDrive: no se han aplicado (si algo se borró en la nube, no resucita). Toca Resolver para elegir qué versión queda.', 'warning', { texto: 'Resolver', fn: () => { if (window.abrirPantallaSync) window.abrirPantallaSync(); } });
+        return { aplicadas, conflictos, omitidas: deletesTotalesDescartados };
     }
     // ¿El journal contiene un borrado total sospechoso? (2+ deletes de
     // una entidad sin ningún upsert de esa entidad). Se usa para no
@@ -4456,7 +4845,10 @@ window.SyncSeguro = (function() {
         estadoActual, fijarBase, fijarBaseCruda, invalidarBase, base, puedeGuardarNube,
         cambiosDesdeBase, verificarGuardadoSeguro, fusionarTresBandas, fusionarConfig,
         SCHEMA_VERSION_SOPORTADA, registrarSchemaLeido, schemaBloqueaGuardado,
-        leerJournal, escribirJournal, hayPendientes,
+        leerJournal, escribirJournal, hayPendientes, cargarJournal,
+        esperarJournal, archivarJournal, reCifrarConPin,
+        identidadDeBase, identidadCompatible,
+        registrarMarcaVaciado, obtenerMarcaVaciado,
         actualizarJournalDesdeEstado, aplicarJournal, journalTieneBorradoTotal, idDeterminista, revivir: _revivir,
         claveDe, ENTIDADES
     };
@@ -4711,7 +5103,7 @@ window.cambiarSubVistaPatrimonio = function(subVista) {
 window.irPestana = function(pestanaId) {
     window._tabActiva = 'tab-' + pestanaId;
     if (pestanaId === 'ajustes' && window.CopiaLocal) window.CopiaLocal.renderizarLista(); // v23
-    try { localStorage.setItem('aidanai_last_tab', pestanaId); } catch (e) {}
+    try { localStorage.setItem(window.Cuentas262.CLAVES.ultimaPestana, pestanaId); } catch (e) {}
     
     // 0. Si salimos de patrimonio, forzar subvista a 'balance' para que la cartera
     //    quede oculta (display:none) antes de cambiar de pestaña.
@@ -4900,7 +5292,7 @@ return { encriptar, desencriptar, guardarCacheDiferido };
    🔐 SISTEMA DE SEGURIDAD DEFINITIVO (Limpio y Exclusivo)
    ============================================================ */
 const PinSecurity = (() => {
-    const STORAGE_KEY = 'aidanai_pw_v3';
+    const STORAGE_KEY = window.Cuentas262.CLAVES.pin;
     let sessionPin = ""; 
     async function _hash(pin) { // legado SHA-256, solo para verificar PIN antiguo
         const data = new TextEncoder().encode(pin + 'aidanai_definitivo_salt');
@@ -4922,6 +5314,9 @@ const PinSecurity = (() => {
     async function guardarNuevo(pin, opts) {
         localStorage.setItem(STORAGE_KEY, await _nuevoHash(pin));
         sessionPin = pin;
+        window._pinSesion262 = pin;
+        // 26.2: el registro pendiente pasa a cifrarse con el PIN nuevo.
+        try { if (window.SyncSeguro && window.SyncSeguro.reCifrarConPin) await window.SyncSeguro.reCifrarConPin(pin); } catch (e) {}
         if (!(opts && opts.skipSave) && window.modoNube) {
             if (typeof guardarUniversal !== 'function') return false;
             return await guardarUniversal();
@@ -4939,7 +5334,7 @@ const PinSecurity = (() => {
         const stored = (localStorage.getItem(STORAGE_KEY) || '').trim();
         if (!_storedEsHash(stored)) return false;
         let intentos = { n:0, hasta:0 };
-        try { const _it = JSON.parse(localStorage.getItem('aidanai_pin_intentos') || '{}');
+        try { const _it = JSON.parse(localStorage.getItem(window.Cuentas262.CLAVES.intentos) || '{}');
               if (_it && typeof _it === 'object') intentos = { n: Number(_it.n) || 0, hasta: Number(_it.hasta) || 0 }; } catch(e) {} // 26.1
         if (intentos.hasta && Date.now() < intentos.hasta) return false; // bloqueo persistente
         let ok = false;
@@ -4954,7 +5349,7 @@ const PinSecurity = (() => {
             }
         } catch (e) { ok = false; }
         if (ok) {
-            try { localStorage.removeItem('aidanai_pin_intentos'); } catch(e) {}
+            try { localStorage.removeItem(window.Cuentas262.CLAVES.intentos); } catch(e) {}
             if (!stored.startsWith('pbkdf2$')) {
                 // Migración transparente: mismo PIN, hash fuerte desde ahora.
                 try { localStorage.setItem(STORAGE_KEY, await _nuevoHash(pin)); } catch(e) {}
@@ -4962,18 +5357,19 @@ const PinSecurity = (() => {
         } else {
             const n = (intentos.n || 0) + 1;
             const hasta = n >= 5 ? Date.now() + Math.min(30, Math.pow(2, n-5)) * 60000 : 0;
-            try { localStorage.setItem('aidanai_pin_intentos', JSON.stringify({ n, hasta })); } catch(e) {}
+            try { localStorage.setItem(window.Cuentas262.CLAVES.intentos, JSON.stringify({ n, hasta })); } catch(e) {}
         }
         return ok;
     }
-    function setSession(pin) { sessionPin = pin; }
+    function setSession(pin) { sessionPin = pin; window._pinSesion262 = pin || ''; }
     function getSession() { return sessionPin; }
     function esVirgen() {
         return !_storedEsHash(localStorage.getItem(STORAGE_KEY));
     }
-    function bloqueadoHasta() { try { const it = JSON.parse(localStorage.getItem('aidanai_pin_intentos') || '{}'); return (it && Number(it.hasta)) || 0; } catch (e) { return 0; } } // 26.1
+    function bloqueadoHasta() { try { const it = JSON.parse(localStorage.getItem(window.Cuentas262.CLAVES.intentos) || '{}'); return (it && Number(it.hasta)) || 0; } catch (e) { return 0; } } // 26.1
     return { guardarNuevo, verificar, setSession, getSession, esVirgen, hashear: _hash, bloqueadoHasta };
 })();
+window.PinSecurity = PinSecurity; // 26.2
 
 // ============================================================
 // 📱 v23 · COPIA LOCAL CIFRADA + COPIAS DIARIAS (30)
@@ -5001,7 +5397,7 @@ const PinSecurity = (() => {
 // comparten esta copia, igual que ya comparten el journal.
 // ============================================================
 window.CopiaLocal = (() => {
-    const DB_NOMBRE = 'aidanai-cuentas-copia-local';
+    const DB_NOMBRE = window.Cuentas262.dbCopia; // 26.2: propia de Cuentas
     const MAX_DIARIAS = 30;
     const MAX_PREVIAS = 3;
     const ITER_PBKDF2 = 210000;
@@ -5031,21 +5427,84 @@ window.CopiaLocal = (() => {
     // ---------- Almacén: IndexedDB, con memoria si no hay ----------
     const _memoria = { meta: new Map(), copias: new Map() };
     let _dbPromesa = null;
+    function _abrirDbNombre(nombre) {
+        return new Promise((resolve) => {
+            try {
+                let creada = false;
+                const req = indexedDB.open(nombre, 1);
+                req.onupgradeneeded = () => {
+                    creada = true;
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+                    if (!db.objectStoreNames.contains('copias')) db.createObjectStore('copias', { keyPath: 'id' });
+                };
+                req.onsuccess = () => resolve({ db: req.result, creada });
+                req.onerror = () => resolve({ db: null, creada });
+            } catch (e) { resolve({ db: null, creada: false }); }
+        });
+    }
+    function _leerTodoDb(db, tienda) {
+        return new Promise((resolve) => {
+            try {
+                const r = db.transaction(tienda).objectStore(tienda).getAll();
+                r.onsuccess = () => resolve(r.result || []);
+                r.onerror = () => resolve([]);
+            } catch (e) { resolve([]); }
+        });
+    }
+    function _leerClaveDb(db, tienda, clave) {
+        return new Promise((resolve) => {
+            try {
+                const r = db.transaction(tienda).objectStore(tienda).get(clave);
+                r.onsuccess = () => resolve(r.result || null);
+                r.onerror = () => resolve(null);
+            } catch (e) { resolve(null); }
+        });
+    }
+    function _escribirDb(db, tienda, clave, valor) {
+        return new Promise((resolve) => {
+            try {
+                const store = db.transaction(tienda, 'readwrite').objectStore(tienda);
+                const r = clave == null ? store.put(valor) : store.put(valor, clave);
+                r.onsuccess = () => resolve(true);
+                r.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+        });
+    }
+    // 26.2: primera apertura con la base propia vacía: se copia la
+    // copia local compartida de la 26.1 (meta + fotos) sin borrarla,
+    // para que pruebas adopte la suya y Dani no pierda su red
+    // offline. Después, cada copia vive en su base.
+    async function _migrarDbLegada(dbNueva) {
+        try {
+            const metaNueva = await _leerClaveDb(dbNueva, 'meta', 'clave');
+            if (metaNueva) return;
+            if (typeof indexedDB.databases === 'function') {
+                const bases = await indexedDB.databases();
+                if (!bases.some(b => b.name === window.Cuentas262.dbCopiaLegada)) return;
+            }
+            const { db: dbVieja, creada } = await _abrirDbNombre(window.Cuentas262.dbCopiaLegada);
+            if (!dbVieja) return;
+            if (creada) { // no existía: no dejar una base vieja vacía creada por nosotros
+                dbVieja.close();
+                try { indexedDB.deleteDatabase(window.Cuentas262.dbCopiaLegada); } catch (e) {}
+                return;
+            }
+            const metaVieja = await _leerClaveDb(dbVieja, 'meta', 'clave');
+            const copiasViejas = await _leerTodoDb(dbVieja, 'copias');
+            dbVieja.close();
+            if (metaVieja) await _escribirDb(dbNueva, 'meta', 'clave', metaVieja);
+            for (const rec of copiasViejas) await _escribirDb(dbNueva, 'copias', null, rec);
+        } catch (e) { if (window.AppLog) window.AppLog.warn('CopiaLocal.migrarDb', e); }
+    }
     function _abrirDb() {
         if (typeof indexedDB === 'undefined') return Promise.resolve(null);
         if (!_dbPromesa) {
-            _dbPromesa = new Promise((resolve) => {
-                try {
-                    const req = indexedDB.open(DB_NOMBRE, 1);
-                    req.onupgradeneeded = () => {
-                        const db = req.result;
-                        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
-                        if (!db.objectStoreNames.contains('copias')) db.createObjectStore('copias', { keyPath: 'id' });
-                    };
-                    req.onsuccess = () => resolve(req.result);
-                    req.onerror = () => resolve(null);
-                } catch (e) { resolve(null); }
-            });
+            _dbPromesa = (async () => {
+                const { db } = await _abrirDbNombre(DB_NOMBRE);
+                if (db) await _migrarDbLegada(db);
+                return db;
+            })();
         }
         return _dbPromesa;
     }
@@ -5100,43 +5559,41 @@ window.CopiaLocal = (() => {
     async function obtenerClave() {
         if (_claveMaestra) return _claveMaestra;
         if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('Cifrado no disponible en este navegador.');
-        let meta = await _getMeta();
+        // 26.2: sin PIN de sesión no se abre ni se crea nada. Nunca
+        // desbloquear sin pedir nada porque falte la clave guardada.
         const pin = _pinSesion();
+        if (!pin) throw new Error('Hace falta tu PIN para abrir la copia del móvil.');
+        let meta = await _getMeta();
         if (!meta) {
             const clave = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
             const salt = crypto.getRandomValues(new Uint8Array(16));
-            meta = { version: 1, salt: _b64(salt), envueltaPin: null, envueltaDispositivo: null, claveDispositivo: null };
-            if (pin) {
-                meta.envueltaPin = await _envolverConPin(clave, pin, salt);
-            } else {
-                meta.claveDispositivo = await crypto.subtle.generateKey({ name: 'AES-KW', length: 256 }, false, ['wrapKey', 'unwrapKey']);
-                meta.envueltaDispositivo = _b64(await crypto.subtle.wrapKey('raw', clave, meta.claveDispositivo, 'AES-KW'));
-            }
+            meta = { version: 2, copia: 'cuentas', salt: _b64(salt),
+                envueltaPin: await _envolverConPin(clave, pin, salt),
+                envueltaDispositivo: null, claveDispositivo: null };
             await _putMeta(meta);
             _claveMaestra = clave;
             return clave;
         }
         const salt = _unb64(meta.salt);
         if (meta.envueltaPin) {
-            if (!pin) throw new Error('Hace falta tu PIN para abrir la copia del móvil.');
-            // PIN erróneo: AES-KW no desenvuelve y esto lanza. No se abre nada.
+            // PIN erróneo: AES-KW no desenvuelve y esto lanza.
             _claveMaestra = await _desenvolverConPin(meta.envueltaPin, pin, salt);
             return _claveMaestra;
         }
         if (meta.envueltaDispositivo && meta.claveDispositivo) {
+            // Migración de la copia 26.1 sin PIN: ya estamos dentro
+            // con PIN, así que se desenvuelve una vez y queda
+            // envuelta con el PIN; la de dispositivo se retira.
             _claveMaestra = await crypto.subtle.unwrapKey('raw', _unb64(meta.envueltaDispositivo),
                 meta.claveDispositivo, 'AES-KW', { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-            if (pin) {
-                // Ya hay PIN: la copia pasa a depender de él y se retira
-                // la envoltura de dispositivo.
-                meta.envueltaPin = await _envolverConPin(_claveMaestra, pin, salt);
-                meta.envueltaDispositivo = null;
-                meta.claveDispositivo = null;
-                await _putMeta(meta);
-            }
+            meta.envueltaPin = await _envolverConPin(_claveMaestra, pin, salt);
+            meta.envueltaDispositivo = null;
+            meta.claveDispositivo = null;
+            meta.copia = 'cuentas';
+            await _putMeta(meta);
             return _claveMaestra;
         }
-        throw new Error('La copia del móvil no tiene clave válida.');
+        throw new Error('La copia del móvil no tiene clave válida. Entra con tu PIN y haz una copia nueva en Ajustes.');
     }
     // Al cambiar el PIN, la misma clave maestra se vuelve a envolver
     // con el PIN nuevo: las copias siguen abriéndose, sin re-cifrarlas.
@@ -5210,8 +5667,9 @@ window.CopiaLocal = (() => {
             extrasExcel: window._extrasExcel ? _clonar(window._extrasExcel) : null,
             tumbas: {
                 movimientos: (typeof window._obtenerBorradosLocales === 'function') ? window._obtenerBorradosLocales() : {},
-                fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {},
-                cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {}
+                fijos: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista(window.Cuentas262.CLAVES.borradosFijos) : {},
+                cartera: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista(window.Cuentas262.CLAVES.borradosCartera) : {},
+                historico: (typeof window._obtenerBorradosLista === 'function') ? window._obtenerBorradosLista(window.Cuentas262.CLAVES.borradosHistorico) : {}
             }
         };
     }
@@ -5230,13 +5688,22 @@ window.CopiaLocal = (() => {
     function _fotoSospechosa(foto) {
         const base = foto.base;
         if (!base || !base.hashes) return false;
+        // 26.2: caída a la mitad o menos sin borrados registrados
+        // no sobrescribe la foto buena anterior.
         const entidades = ['movimientos', 'fijos', 'cartera', 'historico'];
         for (const e of entidades) {
-            const enBase = Object.keys(base.hashes[e] || {}).length;
-            if (enBase > 0 && !(foto.estado[e] || []).length) return true;
+            const idsBase = Object.keys(base.hashes[e] || {});
+            if (!idsBase.length) continue;
+            const idsAhora = new Set((foto.estado[e] || []).map(r => String(r.id != null ? r.id : (r.fecha || ''))));
+            const tumbas = (foto.tumbas && foto.tumbas[e]) || {};
+            const desaparecidos = idsBase.filter(id => !idsAhora.has(String(id)));
+            const sinExplicar = desaparecidos.filter(id => !tumbas[id]);
+            const ajustado = (foto.estado[e] || []).length + (desaparecidos.length - sinExplicar.length);
+            if (sinExplicar.length > 0 && ajustado * 2 <= idsBase.length) return true;
         }
-        if ((base.configCuentas || 0) > 0 &&
-            !Object.keys((foto.estado.config && foto.estado.config.cuentas) || {}).length) return true;
+        const cuentasBase = base.configCuentas || 0;
+        const cuentasAhora = Object.keys((foto.estado.config && foto.estado.config.cuentas) || {}).length;
+        if (cuentasBase > 0 && cuentasAhora * 2 <= cuentasBase && cuentasAhora < cuentasBase) return true;
         return false;
     }
     async function _guardarRegistro(id, tipo, foto) {
@@ -5321,6 +5788,7 @@ window.CopiaLocal = (() => {
 
     // Abrir sin conexión con la copia «actual». Devuelve true si abrió.
     async function abrirSinConexion() {
+        if (window.SyncSeguro && window.SyncSeguro.cargarJournal) await window.SyncSeguro.cargarJournal();
         const registro = await _getCopia('actual');
         if (!registro) return false;
         const foto = await descifrarFoto(registro);
@@ -5411,9 +5879,10 @@ window.CopiaLocal = (() => {
                 if (mapa && Object.keys(mapa).length) localStorage.setItem(clave, JSON.stringify(mapa));
                 else localStorage.removeItem(clave);
             };
-            poner('aidanai_borrados', t.movimientos);
-            poner('aidanai_borrados_fijos', t.fijos);
-            poner('aidanai_borrados_cartera', t.cartera);
+            poner(window.Cuentas262.CLAVES.borrados, t.movimientos);
+            poner(window.Cuentas262.CLAVES.borradosFijos, t.fijos);
+            poner(window.Cuentas262.CLAVES.borradosCartera, t.cartera);
+            poner(window.Cuentas262.CLAVES.borradosHistorico, t.historico);
         } catch (e) { /* tumbas no críticas */ }
         if (SS) {
             if (!baseActual && foto.base) SS.fijarBaseCruda(foto.base);
@@ -5423,8 +5892,8 @@ window.CopiaLocal = (() => {
             // restauración confirmada de un vaciado accidental.
             const base = SS.base();
             if (base && base.hashes) {
-                const clavesTumbas = { movimientos: 'aidanai_borrados', fijos: 'aidanai_borrados_fijos', cartera: 'aidanai_borrados_cartera' };
-                ['movimientos', 'fijos', 'cartera'].forEach(entidad => {
+                const clavesTumbas = { movimientos: window.Cuentas262.CLAVES.borrados, fijos: window.Cuentas262.CLAVES.borradosFijos, cartera: window.Cuentas262.CLAVES.borradosCartera, historico: window.Cuentas262.CLAVES.borradosHistorico };
+                ['movimientos', 'fijos', 'cartera', 'historico'].forEach(entidad => {
                     const idsFoto = new Set((estado[entidad] || []).map(reg => SS.claveDe(entidad, reg)));
                     const desaparecen = Object.keys(base.hashes[entidad] || {}).filter(idB => !idsFoto.has(String(idB)));
                     if (!desaparecen.length) return;
@@ -5436,7 +5905,7 @@ window.CopiaLocal = (() => {
             }
             // Journal nuevo desde cero contra la base: el anterior era
             // de los datos que se acaban de sustituir.
-            SS.escribirJournal({ version: 1, ops: [], base: null });
+            SS.escribirJournal({ version: 2, ops: [], base: null, identidad: null });
         }
         window._extrasExcel = foto.extrasExcel ? _clonar(foto.extrasExcel) : null; // v26
         _aplicarEstado(estado);
@@ -5520,7 +5989,7 @@ window.CopiaLocal = (() => {
         guardarAhora, programarGuardado, abrirSinConexion, intentarAperturaLocal,
         restaurar, renderizarLista, copiaManual, reenvolverConPin,
         // Para pruebas locales
-        _internos: { cifrarFoto, descifrarFoto, fotoEstado, diaLocal, _todasCopias, _getCopia, _putCopia, MAX_DIARIAS,
+        _internos: { cifrarFoto, descifrarFoto, fotoEstado, diaLocal, _todasCopias, _getCopia, _putCopia, MAX_DIARIAS, obtenerClave, _fotoSospechosa,
             _reiniciarClaveEnMemoria: () => { _claveMaestra = null; } }
     };
 })();
@@ -5544,7 +6013,7 @@ Object.defineProperty(window, 'filtroUsuarioActual', {
         }
         
         // 2. Persiste para que no se pierda al recargar
-        localStorage.setItem('aidanai_ultimo_usuario', nuevoValor);
+        localStorage.setItem(window.Cuentas262.CLAVES.ultimoUsuario, nuevoValor);
         
         // 3. Refresca la UI automáticamente (evento ya existente)
         if (window.UIEvents) {
@@ -5821,8 +6290,7 @@ modoTransaccion: '',              // 'ingreso'|'gasto'|'traspaso' (espejo de mod
 hayPendientes: function() {
 try {
 if (window.SyncSeguro) return window.SyncSeguro.hayPendientes();
-const sala = JSON.parse(localStorage.getItem('aidanai_buzon') || '[]');
-return sala.length > 0;
+return false;
 } catch(e) { return false; }
 },
 actualizarSemaforo: function(color) {
@@ -5899,9 +6367,9 @@ class OneDriveManager {
 constructor() {
 // Los IDs cacheados pertenecen a una cuenta concreta: sin cuenta
 // conocida no se reutilizan (podrían ser de otra persona).
-this.accountId = localStorage.getItem("aidanai_account_id") || null;
-this.fileId = this.accountId ? localStorage.getItem("aidanai_file_id:" + this.accountId) : null;
-this.backupFolderId = this.accountId ? localStorage.getItem("aidanai_backup_folder_id:" + this.accountId) : null;
+this.accountId = localStorage.getItem(window.Cuentas262.CLAVES.cuenta) || null;
+this.fileId = this.accountId ? localStorage.getItem(window.Cuentas262.CLAVES.archivoPrefijo + this.accountId) : null;
+this.backupFolderId = this.accountId ? localStorage.getItem(window.Cuentas262.CLAVES.backupPrefijo + this.accountId) : null;
 this.lastETag = null;
 this._ultimaDescarga = null; // {accountId,fileId,eTag} del contenido descargado, aún sin parsear
 this.msalInstance = null;
@@ -5961,9 +6429,9 @@ if (this.accountId && String(this.accountId) !== id) {
 }
 this.accountId = id;
 try {
-    localStorage.setItem("aidanai_account_id", id);
-    this.fileId = localStorage.getItem("aidanai_file_id:" + id);
-    this.backupFolderId = localStorage.getItem("aidanai_backup_folder_id:" + id);
+    localStorage.setItem(window.Cuentas262.CLAVES.cuenta, id);
+    this.fileId = localStorage.getItem(window.Cuentas262.CLAVES.archivoPrefijo + id);
+    this.backupFolderId = localStorage.getItem(window.Cuentas262.CLAVES.backupPrefijo + id);
 } catch (e) {}
 if (this.msalInstance && typeof this.msalInstance.setActiveAccount === 'function') {
     try { this.msalInstance.setActiveAccount(account); } catch (e) {}
@@ -5972,15 +6440,15 @@ if (this.msalInstance && typeof this.msalInstance.setActiveAccount === 'function
 _guardarFileId(id) {
 this.fileId = id || null;
 try {
-    if (id && this.accountId) localStorage.setItem("aidanai_file_id:" + this.accountId, id);
-    else if (!id && this.accountId) localStorage.removeItem("aidanai_file_id:" + this.accountId);
+    if (id && this.accountId) localStorage.setItem(window.Cuentas262.CLAVES.archivoPrefijo + this.accountId, id);
+    else if (!id && this.accountId) localStorage.removeItem(window.Cuentas262.CLAVES.archivoPrefijo + this.accountId);
 } catch (e) {}
 }
 _guardarBackupFolderId(id) {
 this.backupFolderId = id || null;
 try {
-    if (id && this.accountId) localStorage.setItem("aidanai_backup_folder_id:" + this.accountId, id);
-    else if (!id && this.accountId) localStorage.removeItem("aidanai_backup_folder_id:" + this.accountId);
+    if (id && this.accountId) localStorage.setItem(window.Cuentas262.CLAVES.backupPrefijo + this.accountId, id);
+    else if (!id && this.accountId) localStorage.removeItem(window.Cuentas262.CLAVES.backupPrefijo + this.accountId);
 } catch (e) {}
 }
 _storeToken(response) {
@@ -6090,7 +6558,7 @@ async getFileId() {
 if (!this.msalInstance) await this._ensureMsalReady();
 const token = await this.getToken(); // fija/valida la cuenta activa
 if (this.fileId) return this.fileId;
-const cached = this.accountId ? localStorage.getItem("aidanai_file_id:" + this.accountId) : null;
+const cached = this.accountId ? localStorage.getItem(window.Cuentas262.CLAVES.archivoPrefijo + this.accountId) : null;
 if(cached) { this.fileId = cached; return cached; }
 // Busca aidanai-ctas.xlsx en la raíz
 const res = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root:/aidanai-ctas.xlsx", {
@@ -6389,7 +6857,7 @@ let filtros = { cuenta: '', concepto: '', beneficiario: '', texto: '', desde: ''
 if (window.AppState && !window.AppState.ordenActivo) window.AppState.ordenActivo = { campo: 'ts', asc: false };
 // === NUEVA MEDIDA 3: MEMORIA DE ELEFANTE (Restaurar al inicio) ===
 document.addEventListener('DOMContentLoaded', () => {
-const ultimaPestana = localStorage.getItem('aidanai_last_tab');
+const ultimaPestana = localStorage.getItem(window.Cuentas262.CLAVES.ultimaPestana);
 if (ultimaPestana && ['inicio','diario','patrimonio','fijos','ajustes'].includes(ultimaPestana)) { // 26.1
 // Le damos un micro-respiro de 100ms a la app para cargar todo antes de moverte
 setTimeout(() => irPestana(ultimaPestana), 100);
@@ -7009,7 +7477,7 @@ if (!wsConfigName) {
     estado.config.cuentas = window.mapaCuentas || {};
     estado.config.conceptos = (window.listaConceptosConfig || []).slice();
     estado.config.beneficiarios = (window.listaBeneficiariosConfig || []).slice();
-    try { pinHashLeido = localStorage.getItem('aidanai_pw_v3') || pinHashLeido; } catch (e) {}
+    try { pinHashLeido = localStorage.getItem(window.Cuentas262.CLAVES.pin) || pinHashLeido; } catch (e) {}
     if (Object.keys(estado.config.cuentas).length) avisosHojasAusentes.push('no viene la hoja Configuracion: se conserva la configuración actual');
 }
 estado.config.pinHash = /^([0-9a-f]{64}|pbkdf2\$\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+)$/i.test(pinHashLeido) ? pinHashLeido : '';
@@ -7017,42 +7485,68 @@ estado.config.conceptos = [...new Set(estado.config.conceptos)].sort();
 estado.config.beneficiarios = [...new Set(estado.config.beneficiarios)].sort();
 
 // --- Confirmaciones antes de aceptar un libro sospechoso ---
+// 26.2 ANTI-VACIADO DURO EN CARGA: caída a cero o a la mitad o
+// menos (ahora*2 <= antes) de movimientos, cartera, fijos,
+// histórico o configuración pide confirmación explícita; cancelar
+// aborta la carga y deja todo intacto. Los borrados registrados
+// (tumbas, deletes del journal, marca de vaciado) que explican la
+// caída no disparan falso bloqueo.
 const problemas = [];
 if (informe.invalidas) problemas.push(informe.invalidas + ' fila(s) inválida(s) que se excluirían y se perderían del Excel al guardar');
 if (informe.duplicados) problemas.push(informe.duplicados + ' ID(s) duplicado(s) (se conserva la primera fila)');
-const antesMovs = (window.datos || []).length;
-const caidaAnomala = !_esConflicto && ((antesMovs > 0 && estado.movimientos.length === 0) ||
-    (antesMovs >= 20 && estado.movimientos.length < antesMovs * 0.5)); // 26.1: a 0 siempre avisa
-if (caidaAnomala) problemas.push('los movimientos pasarían de ' + antesMovs + ' a ' + estado.movimientos.length);
-if (!_esConflicto && wsConfigName) { // 26.1: Configuracion presente pero vaciada también avisa
-    const antesCuentas = Object.keys(window.mapaCuentas || {}).filter(k => !(window.mapaCuentas[k] && window.mapaCuentas[k].esSintetica)).length;
-    const ahoraCuentas = Object.keys(estado.config.cuentas || {}).length;
-    if (antesCuentas > 0 && (ahoraCuentas === 0 || (antesCuentas >= 4 && ahoraCuentas < antesCuentas * 0.5))) {
-        problemas.push('las cuentas de Configuracion pasarían de ' + antesCuentas + ' a ' + ahoraCuentas);
-    }
-}
-// v20: Configuracion ausente se conserva (arriba), no es borrado.
-// 🛡️ ANTI-VACIADO simétrico al de movimientos: cartera, fijos e
-// histórico no pueden pasar a 0 (ni caer más del 50% con 20+
-// registros) sin confirmación explícita. Si se cancela, la carga se
-// aborta sin tocar el estado actual.
 if (!_esConflicto) {
-    const entidadesGuardadas = [
-        ['la cartera', (window.datosCartera || []).length, estado.cartera.length],
-        ['los fijos', (window.datosfijos || []).length, estado.fijos.length],
-        ['el histórico de cartera', (window.historicoCartera || []).length, estado.historico.length]
-    ];
-    entidadesGuardadas.forEach(([nombre, antes, ahora]) => {
-        if (antes > 0 && ahora === 0) {
-            problemas.push(nombre + ' pasaría de ' + antes + ' a 0 registros');
-        } else if (antes >= 20 && ahora < antes * 0.5) {
-            problemas.push(nombre + ' pasaría de ' + antes + ' a ' + ahora + ' registros');
+    const SS262 = window.SyncSeguro;
+    const ops262 = SS262 ? SS262.leerJournal().ops : [];
+    const _idsDe = (entidad, lista) => new Set((lista || []).map(r =>
+        SS262 ? SS262.claveDe(entidad, r) : String(r.id || '')));
+    const _caidaSinExplicar = (entidad, listaAntes, listaAhora) => {
+        const antes = (listaAntes || []).length, ahora = (listaAhora || []).length;
+        if (!antes || ahora >= antes) return false;
+        const idsAntes = _idsDe(entidad, listaAntes), idsAhora = _idsDe(entidad, listaAhora);
+        const explicitos = new Set();
+        try {
+            const tumbas = entidad === 'movimientos'
+                ? (window._obtenerBorradosLocales ? window._obtenerBorradosLocales() : {})
+                : (window._obtenerBorradosLista && window._claveBorrados
+                    ? window._obtenerBorradosLista(window._claveBorrados(entidad)) : {});
+            Object.keys(tumbas || {}).forEach(id => explicitos.add(String(id)));
+        } catch (e) {}
+        ops262.forEach(op => {
+            if (op.entidad === entidad && op.tipo === 'delete' && op.explicito) explicitos.add(String(op.id));
+        });
+        const marca = SS262 && SS262.obtenerMarcaVaciado ? SS262.obtenerMarcaVaciado(entidad) : null;
+        if (marca) marca.ids.forEach(id => explicitos.add(String(id)));
+        const desaparecidos = [...idsAntes].filter(id => !idsAhora.has(String(id)));
+        const sinExplicar = desaparecidos.filter(id => !explicitos.has(String(id)));
+        const ajustado = ahora + (desaparecidos.length - sinExplicar.length);
+        return sinExplicar.length > 0 && ajustado * 2 <= antes;
+    };
+    [['movimientos', 'los movimientos', window.datos, estado.movimientos],
+     ['cartera', 'la cartera', window.datosCartera, estado.cartera],
+     ['fijos', 'los fijos', window.datosfijos, estado.fijos],
+     ['historico', 'el histórico de cartera', window.historicoCartera, estado.historico]
+    ].forEach(([entidad, nombre, antesLista, ahoraLista]) => {
+        if (_caidaSinExplicar(entidad, antesLista, ahoraLista)) {
+            problemas.push(nombre + ' pasarían de ' + (antesLista || []).length +
+                ' a ' + (ahoraLista || []).length + ' registros');
         }
     });
-    // Validación contra los conteos de la hoja _meta del propio libro:
-    // si _meta dice que había registros y la hoja trae 0 (o menos de
-    // la mitad), el libro está dañado o incompleto aunque no hubiera
-    // estado anterior en memoria con el que comparar.
+    if (wsConfigName) {
+        const antesCuentas = Object.keys(window.mapaCuentas || {}).filter(k => !(window.mapaCuentas[k] && window.mapaCuentas[k].esSintetica)).length;
+        const ahoraCuentas = Object.keys(estado.config.cuentas || {}).length;
+        if (antesCuentas > 0 && ahoraCuentas < antesCuentas && ahoraCuentas * 2 <= antesCuentas) {
+            problemas.push('las cuentas de Configuracion pasarían de ' + antesCuentas + ' a ' + ahoraCuentas);
+        }
+        [['conceptos', window.listaConceptosConfig, estado.config.conceptos],
+         ['beneficiarios', window.listaBeneficiariosConfig, estado.config.beneficiarios]
+        ].forEach(([nombre, antesLista, ahoraLista]) => {
+            const antes = (antesLista || []).length, ahora = (ahoraLista || []).length;
+            if (antes > 0 && ahora < antes && ahora * 2 <= antes) {
+                problemas.push('los ' + nombre + ' de Configuracion pasarían de ' + antes + ' a ' + ahora);
+            }
+        });
+    }
+    // Conteos de _meta del propio libro: mitad o menos también avisa.
     if (wsMetaName) {
         const conteosMeta = {};
         filasDe(wsMetaName).forEach(fila => {
@@ -7060,13 +7554,13 @@ if (!_esConflicto) {
             const valor = Number(fila.VALOR != null ? fila.VALOR : fila.Valor);
             if (clave && isFinite(valor)) conteosMeta[clave] = valor;
         });
-        [['movimientos', 'los movimientos', estado.movimientos.length], // v22
+        [['movimientos', 'los movimientos', estado.movimientos.length],
          ['cartera', 'la cartera', estado.cartera.length],
          ['fijos', 'los fijos', estado.fijos.length],
          ['historico', 'el histórico de cartera', estado.historico.length]
         ].forEach(([clave, nombre, ahora]) => {
             const enMeta = conteosMeta[clave];
-            if (enMeta > 0 && (ahora === 0 || ahora < enMeta * 0.5)) {
+            if (enMeta > 0 && ahora < enMeta && ahora * 2 <= enMeta) {
                 const msg = 'según la hoja _meta ' + nombre + ' tenía ' + enMeta + ' registro(s) y este libro trae ' + ahora;
                 if (!problemas.some(p => p.includes(nombre))) problemas.push(msg);
             }
@@ -7079,7 +7573,7 @@ if (problemas.length) {
     }
     const aceptar = await window.pedirConfirmacion(
         '⚠️ Revisa este Excel',
-        'Se ha detectado: ' + problemas.join('; ') + '. Si aceptas, el estado actual se sustituirá por este libro. ¿Continuar?',
+        'Se ha detectado: ' + problemas.join('; ') + '. Es una caída a la mitad o menos. Si aceptas, el estado actual se sustituirá por este libro; si cancelas, todo queda como estaba. ¿Continuar?',
         '⚠️'
     );
     if (!aceptar) throw new Error('Importación cancelada. No se ha cambiado ningún dato.');
@@ -7111,12 +7605,13 @@ if (_hayExtras) {
 const metaBase = _baseMeta || { accountId: null, fileId: null, eTag: null, origen: _origen };
 if (window.SyncSeguro) window.SyncSeguro.fijarBase(metaBase, estado);
 let aplicadas = 0;
+if (window.SyncSeguro && window.SyncSeguro.cargarJournal) await window.SyncSeguro.cargarJournal();
 if (window.SyncSeguro && !(opts && opts.sinJournal)) {
     const resJournal = window.SyncSeguro.aplicarJournal(estado, metaBase);
     aplicadas = resJournal.aplicadas;
     window._journalConflictos = resJournal.conflictos || 0;
     if (resJournal.omitidas && !_silencioso && typeof notify === 'function') {
-        notify('⚠️ Hay cambios pendientes de otra cuenta/archivo que no se han mezclado con estos datos.', 'warning');
+        notify('⚠️ Hay cambios pendientes de otra cuenta/archivo archivados cifrados: no se han mezclado con estos datos.', 'warning');
     }
 }
 window._extrasExcel = extrasCapturados; // v26: extras de este libro
@@ -7133,7 +7628,7 @@ window._configModificadaLocal = window.SyncSeguro
 // Solo se acepta un hash de PIN con formato válido, nunca texto plano.
 const pinHashFinal = (estado.config && estado.config.pinHash) || pinHashLeido;
 if (/^([0-9a-f]{64}|pbkdf2\$\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+)$/i.test(pinHashFinal)) {
-    try { const _localPin = localStorage.getItem('aidanai_pw_v3') || ''; if (!(_localPin.startsWith('pbkdf2$') && !String(pinHashFinal).startsWith('pbkdf2$'))) localStorage.setItem('aidanai_pw_v3', pinHashFinal); } catch (e) { window.AppLog && AppLog.warn('cargarPinDesdeExcel', e); }
+    try { const _localPin = localStorage.getItem(window.Cuentas262.CLAVES.pin) || ''; if (!(_localPin.startsWith('pbkdf2$') && !String(pinHashFinal).startsWith('pbkdf2$'))) localStorage.setItem(window.Cuentas262.CLAVES.pin, pinHashFinal); } catch (e) { window.AppLog && AppLog.warn('cargarPinDesdeExcel', e); }
 }
 if (aplicadas && !_silencioso && typeof notify === 'function') {
     notify('📶 ' + aplicadas + ' cambio(s) pendiente(s) reaplicado(s) sobre los datos cargados.', 'warning');
@@ -7706,7 +8201,7 @@ if (usuario === 'D') {
     llenarSelect('m-beneficiario', sBeneficiarios);
     llenarSelect('m-concepto', sConceptos);
     try {
-        const ult = JSON.parse(localStorage.getItem('aidanai_ultima_cuenta_concepto') || '{}');
+        const ult = JSON.parse(localStorage.getItem(window.Cuentas262.CLAVES.ultimaCuentaConcepto) || '{}');
         const sc = document.getElementById('m-cuenta'), sk = document.getElementById('m-concepto');
         if (sc && ult.cuenta && [...sc.options].some(o=>o.value===ult.cuenta) && !sc.dataset.manual) sc.value = ult.cuenta;
         if (sk && ult.concepto && [...sk.options].some(o=>o.value===ult.concepto) && !sk.dataset.manual) sk.value = ult.concepto;
@@ -7924,7 +8419,7 @@ try {
     const desc = (document.getElementById('m-desc').value || "").toUpperCase().trim();
     const benefManual = (document.getElementById('m-beneficiario').value || "").toUpperCase().trim();
     
-    if (modoActual !== 'traspaso') { try { localStorage.setItem('aidanai_ultima_cuenta_concepto', JSON.stringify({ cuenta: cuentaOrigen, concepto })); } catch(e) {} } // v21
+    if (modoActual !== 'traspaso') { try { localStorage.setItem(window.Cuentas262.CLAVES.ultimaCuentaConcepto, JSON.stringify({ cuenta: cuentaOrigen, concepto })); } catch(e) {} } // v21
     if (!cuentaOrigen) throw new Error("Falta la CUENTA");
     if (!importeStr) throw new Error("Falta el IMPORTE");
     if (!concepto) throw new Error("Falta el CONCEPTO");
@@ -8693,7 +9188,7 @@ window._construirPayloadExcel = function(datosMovs) {
     const rawConceptos = window.listaConceptosConfig || window.listaConceptos || [];
     const rawBeneficiarios = window.listaBeneficiariosConfig || window.listaBeneficiarios || [];
     const maxFilas = Math.max(1, listaCuentas.length, rawConceptos.length, rawBeneficiarios.length); // 26.1: la fila del PIN siempre sale
-    const pinHash0 = localStorage.getItem('aidanai_pw_v3') || "";
+    const pinHash0 = localStorage.getItem(window.Cuentas262.CLAVES.pin) || "";
     const aoaConfig = [["CUENTA", "TIPO", "ES_INVERSION", "CONCEPTO", "BENEFICIARIO", "SEC_PIN_HASH"]];
     for (let i = 0; i < maxFilas; i++) {
         const c = listaCuentas[i];
@@ -8971,7 +9466,10 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         datosFinales = [...window.datos];
         // Journal ANTES de intentar guardar: si la app se cierra o
         // falla la red, las operaciones quedan durables en local.
-        if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
+        if (window.SyncSeguro) {
+            window.SyncSeguro.actualizarJournalDesdeEstado();
+            if (window.SyncSeguro.esperarJournal) await window.SyncSeguro.esperarJournal();
+        }
 
         const clonarEstado = (movs) => JSON.parse(JSON.stringify({
             movimientos: movs || window.datos || [],
@@ -8982,7 +9480,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 cuentas: window.mapaCuentas || {},
                 conceptos: window.listaConceptosConfig || [],
                 beneficiarios: window.listaBeneficiariosConfig || [],
-                pinHash: (function() { try { return localStorage.getItem('aidanai_pw_v3') || ''; } catch (e) { return ''; } })()
+                pinHash: (function() { try { return localStorage.getItem(window.Cuentas262.CLAVES.pin) || ''; } catch (e) { return ''; } })()
             }
         }, (k, v) => v instanceof Date ? v.toISOString() : v));
         let estadoGuardado = clonarEstado(datosFinales);
@@ -8991,29 +9489,54 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         // nada: esquema más nuevo que la app, o vaciado total de una
         // entidad con datos en la base sin borrados explícitos. En
         // ambos casos no se sube nada y los datos quedan como están.
-        const verificarPuertasGuardado = (estado) => {
+        const verificarPuertasGuardado = async (estado) => {
             if (!window.SyncSeguro) return;
             const bloqueoSchema = window.SyncSeguro.schemaBloqueaGuardado();
             if (bloqueoSchema) {
                 const errSchema = new Error('Este Excel usa el esquema v' + bloqueoSchema.leido +
-                    ' y esta app (' + (window.APP_VERSION || '26.1') + ') solo entiende hasta el v' + bloqueoSchema.soportada +
+                    ' y esta app (' + (window.APP_VERSION || '26.2') + ') solo entiende hasta el v' + bloqueoSchema.soportada +
                     '. Actualiza la app: no se ha guardado nada.');
                 errSchema.code = 'ESQUEMA_MAYOR';
                 throw errSchema;
             }
             const puerta = window.SyncSeguro.verificarGuardadoSeguro(estado);
             if (!puerta.ok) {
-                const nombres = { movimientos: 'Movimientos', fijos: 'fijos', cartera: 'Cartera', historico: 'Historico_Cartera', config: 'Configuracion (cuentas)' };
+                const nombres = { movimientos: 'Movimientos', fijos: 'fijos', cartera: 'Cartera', historico: 'Historico_Cartera', config: 'Configuracion (cuentas)', 'config-conceptos': 'Configuracion (conceptos)', 'config-beneficiarios': 'Configuracion (beneficiarios)' };
                 const detalle = puerta.bloqueos.map(b =>
                     (nombres[b.entidad] || b.entidad) + ' pasaría de ' + b.enBase + ' a ' + b.ahora + ' registros').join('; ');
-                const errVaciado = new Error('Protección anti-vaciado: ' + detalle +
-                    ' sin borrados explícitos. No se ha subido nada; tus datos siguen como estaban. ' +
-                    'Recarga los datos de OneDrive antes de guardar.');
-                errVaciado.code = 'ANTI_VACIADO_GUARDADO';
-                throw errVaciado;
+                // 26.2: caída a la mitad o menos sin explicar: solo
+                // se sube con confirmación explícita. Cancelar no
+                // sube nada y deja el Excel intacto.
+                const aceptar = (typeof window.pedirConfirmacion === 'function')
+                    ? await window.pedirConfirmacion(
+                        '🛡️ Protección anti-vaciado',
+                        detalle + '. Es una caída a la mitad o menos sin borrados registrados que la expliquen. ' +
+                        'Aceptar = guardar así de verdad (quedará registrado como borrado intencionado). ' +
+                        'Cancelar = no subir nada y dejar el Excel como estaba.',
+                        '🛡️')
+                    : false;
+                if (!aceptar) {
+                    const errVaciado = new Error('Protección anti-vaciado: ' + detalle +
+                        '. No se ha subido nada; tus datos siguen como estaban.');
+                    errVaciado.code = 'ANTI_VACIADO_GUARDADO';
+                    throw errVaciado;
+                }
+                // Confirmado a mano: tumbas + marca de vaciado para
+                // que la fusión no resucite lo borrado.
+                puerta.bloqueos.forEach(b => {
+                    if (!b.idsSinExplicar || !b.idsSinExplicar.length) return;
+                    if (b.entidad === 'movimientos' && window._registrarBorradosLocales)
+                        window._registrarBorradosLocales(b.idsSinExplicar);
+                    else if (window._registrarBorradosLista && window._claveBorrados)
+                        window._registrarBorradosLista(window._claveBorrados(b.entidad), b.idsSinExplicar);
+                    if (b.ahora === 0 && window.SyncSeguro.registrarMarcaVaciado)
+                        window.SyncSeguro.registrarMarcaVaciado(b.entidad, b.idsSinExplicar, window.SyncSeguro.base());
+                });
+                window.SyncSeguro.actualizarJournalDesdeEstado();
+                if (window.SyncSeguro.esperarJournal) await window.SyncSeguro.esperarJournal();
             }
         };
-        verificarPuertasGuardado(estadoGuardado);
+        await verificarPuertasGuardado(estadoGuardado);
 
         // En modo local se guarda local aunque haya sesión MSAL.
         const usarNube = !!window.modoNube;
@@ -9028,13 +9551,13 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
         let payload = window._construirPayloadExcel(datosFinales);
         let wboutCache = null;
         const tombstonesSnapshot = typeof window._obtenerBorradosLocales === 'function' ? window._obtenerBorradosLocales() : {};
-        const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_fijos') : {};
-        const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista('aidanai_borrados_cartera') : {};
+        const tombstonesFijosSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista(window.Cuentas262.CLAVES.borradosFijos) : {};
+        const tombstonesCarteraSnapshot = typeof window._obtenerBorradosLista === 'function' ? window._obtenerBorradosLista(window.Cuentas262.CLAVES.borradosCartera) : {};
         const limpiarTumbasConfirmadas = () => {
             if (typeof window._limpiarBorradosLocales === 'function') window._limpiarBorradosLocales(tombstonesSnapshot);
             if (typeof window._limpiarBorradosLista === 'function') {
-                window._limpiarBorradosLista('aidanai_borrados_fijos', tombstonesFijosSnapshot);
-                window._limpiarBorradosLista('aidanai_borrados_cartera', tombstonesCarteraSnapshot);
+                window._limpiarBorradosLista(window.Cuentas262.CLAVES.borradosFijos, tombstonesFijosSnapshot);
+                window._limpiarBorradosLista(window.Cuentas262.CLAVES.borradosCartera, tombstonesCarteraSnapshot);
             }
         };
 
@@ -9091,14 +9614,17 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                             movimientos: tumbasMovFusion,
                             fijos: tombstonesFijosSnapshot,
                             cartera: tombstonesCarteraSnapshot,
-                            historico: {}
+                            historico: (typeof window._obtenerBorradosLista === 'function')
+                                ? window._obtenerBorradosLista(window.Cuentas262.CLAVES.borradosHistorico) : {}
                         };
                         const fusionado = { config: estadoRemoto.config };
                         let conflictos = [];
                         SS.ENTIDADES.forEach(entidad => {
+                            const marcaEnt = SS.obtenerMarcaVaciado ? SS.obtenerMarcaVaciado(entidad) : null;
                             const res = SS.fusionarTresBandas(
                                 entidad, hashesBase[entidad] || {},
-                                estadoLocal[entidad], estadoRemoto[entidad], tumbas[entidad]
+                                estadoLocal[entidad], estadoRemoto[entidad], tumbas[entidad],
+                                { marcaIds: marcaEnt ? marcaEnt.ids : [] }
                             );
                             fusionado[entidad] = res.lista;
                             conflictos = conflictos.concat(res.conflictos);
@@ -9108,20 +9634,25 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                         if (resConfig.conflicto) conflictos.push({ entidad: 'config', id: 'config', local: estadoLocal.config, remoto: estadoRemoto.config });
 
                         if (conflictos.length) {
+                            const hayBorradoNube = conflictos.some(c => c.tipoConflicto === 'borrado-en-nube' || (c.remoto === null && c.local));
                             const conservarLocal = (typeof window.pedirConfirmacion === 'function')
                                 ? await window.pedirConfirmacion(
                                     '⚠️ Conflicto de sincronización',
-                                    conflictos.length + ' registro(s) se han cambiado en este dispositivo y también en la nube. Aceptar = conservar la versión de este dispositivo. Cancelar = conservar la de la nube. La otra versión no se mezclará.',
+                                    conflictos.length + ' registro(s) se han cambiado en este dispositivo y también en la nube' +
+                                    (hayBorradoNube ? ' (alguno se borró en la nube: si cancelas, el borrado gana y no resucita)' : '') +
+                                    '. Aceptar = conservar la versión de este dispositivo. Cancelar = conservar la de la nube. La otra versión no se mezclará.',
                                     '⚠️')
-                                : true;
-                            if (!conservarLocal) {
-                                conflictos.forEach(c => {
-                                    if (c.entidad === 'config') { fusionado.config = c.remoto; return; }
-                                    fusionado[c.entidad] = fusionado[c.entidad].filter(
-                                        r => SS.claveDe(c.entidad, r) !== String(c.id));
-                                    if (c.remoto) fusionado[c.entidad].push(c.remoto);
-                                });
-                            }
+                                : false; // sin poder preguntar, gana la nube
+                            conflictos.forEach(c => {
+                                if (c.entidad === 'config') {
+                                    fusionado.config = conservarLocal ? c.local : c.remoto;
+                                    return;
+                                }
+                                fusionado[c.entidad] = (fusionado[c.entidad] || []).filter(
+                                    r => SS.claveDe(c.entidad, r) !== String(c.id));
+                                const elegido = conservarLocal ? c.local : c.remoto;
+                                if (elegido) fusionado[c.entidad].push(elegido);
+                            });
                         }
                         // Confirmar estado fusionado en los globales
                         // (revivir fechas: el clon JSON las dejó como texto)
@@ -9144,13 +9675,13 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                         window.listaConceptosConfig = fusionado.config.conceptos || [];
                         window.listaBeneficiariosConfig = fusionado.config.beneficiarios || [];
                         if (/^([0-9a-f]{64}|pbkdf2\$\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+)$/i.test(fusionado.config.pinHash || '')) {
-                            try { const _lp = localStorage.getItem('aidanai_pw_v3') || ''; if (!(_lp.startsWith('pbkdf2$') && !String(fusionado.config.pinHash).startsWith('pbkdf2$'))) localStorage.setItem('aidanai_pw_v3', fusionado.config.pinHash); } catch (e) {}
+                            try { const _lp = localStorage.getItem(window.Cuentas262.CLAVES.pin) || ''; if (!(_lp.startsWith('pbkdf2$') && !String(fusionado.config.pinHash).startsWith('pbkdf2$'))) localStorage.setItem(window.Cuentas262.CLAVES.pin, fusionado.config.pinHash); } catch (e) {}
                         }
                         datosFinales = window.datos;
                         estadoGuardado = clonarEstado(datosFinales);
                         // La base ahora es la remota recién leída: el
                         // estado fusionado también pasa las puertas.
-                        verificarPuertasGuardado(estadoGuardado);
+                        await verificarPuertasGuardado(estadoGuardado);
                         if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
                         payload = window._construirPayloadExcel(datosFinales);
                         fotoETag = window.SyncSeguro.base() ? window.SyncSeguro.base().eTag : null;
@@ -9177,7 +9708,9 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 window.SyncSeguro.actualizarJournalDesdeEstado();
                 window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
             }
-            limpiarTumbasConfirmadas();
+            // 26.2: las tumbas NO se limpian al guardar; caducan a
+            // los 7 días y mientras tanto impiden que otro
+            // dispositivo resucite lo borrado a mano.
             window._abiertoSinConexion = false;
             window._syncEstado = { tipo: 'onedrive', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) }; // v21: solo tras subida confirmada
             if (window.AppState) window.AppState.actualizarSemaforo(
@@ -9198,7 +9731,6 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 window.SyncSeguro.actualizarJournalDesdeEstado();
                 window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
             }
-            limpiarTumbasConfirmadas();
             window._abiertoSinConexion = true;
             window._syncEstado = { tipo: 'local', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) };
             if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
@@ -9252,7 +9784,7 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 // v2: una fila encolada y borrada después no resucita al drenar
                 try {
                     const _tumbasCola = JSON.parse(localStorage.getItem(
-                        window._TOMBSTONES_KEY || 'aidanai_borrados') || '{}');
+                        window._TOMBSTONES_KEY || window.Cuentas262.CLAVES.borrados) || '{}');
                     nextRows = nextRows.filter(r => !(String(r.id) in _tumbasCola));
                     if (!nextRows.length) nextRows = null;
                 } catch (e) {}
@@ -10145,8 +10677,8 @@ if(btn) btn.innerText = "ACTUALIZAR MOVIMIENTO";
 function actualizarInfoBackup(hechoHoy) {
     const el = document.getElementById('info-ultimo-backup');
     const _hoyLocal = (() => { const f = new Date(); return f.getFullYear() + '-' + String(f.getMonth()+1).padStart(2,'0') + '-' + String(f.getDate()).padStart(2,'0'); })(); // 26.1: día local, no UTC
-    if (hechoHoy) { try { localStorage.setItem('aidanai_ultimo_backup', _hoyLocal); } catch(e) {} }
-    else { try { hechoHoy = localStorage.getItem('aidanai_ultimo_backup') === _hoyLocal; } catch(e) {} }
+    if (hechoHoy) { try { localStorage.setItem(window.Cuentas262.CLAVES.ultimoBackup, _hoyLocal); } catch(e) {} }
+    else { try { hechoHoy = localStorage.getItem(window.Cuentas262.CLAVES.ultimoBackup) === _hoyLocal; } catch(e) {} }
     if (!el) return;
     if (hechoHoy) {
         el.innerHTML = "<span style='color:var(--c-success)'>✅ Backup de hoy realizado y seguro.</span>";
@@ -10408,7 +10940,7 @@ const confirmado = await window.pedirConfirmacion('Eliminar regla fija', '¿Elim
 if (!confirmado) return;
 window.datosfijos = (window.datosfijos || []).filter(r => String(r.id) !== String(id)); // 26.1
 if (typeof window._registrarBorradosLista === 'function') {
-    window._registrarBorradosLista('aidanai_borrados_fijos', id);
+    window._registrarBorradosLista(window.Cuentas262.CLAVES.borradosFijos, id);
 }
 const _okBorrarFijo = await guardarUniversal();
 if (!_okBorrarFijo) notify('⚠️ Borrado de regla pendiente de sincronizar', 'warning');
@@ -10918,7 +11450,7 @@ if ('serviceWorker' in navigator) {
 // 🛠️ MOTOR DE PERSONALIZACIÓN AVANZADA DE INTERFAZ POR USUARIO
 // ============================================================================
 window.UserConfigManager = (function() {
-    const STORAGE_PREFIX = "cuentas_cfg_";
+    const STORAGE_PREFIX = window.Cuentas262.CLAVES.cfgPrefijo;
 
     // Configuración por defecto: todo visible
     const CONFIG_DEFECTO = {
@@ -11210,7 +11742,7 @@ if (banner) banner.style.display = 'none';
 // ═══════════════════════════════════════════════════════════
 // v25 HUELLA INICIO
 window.Huella = (() => {
-    const LS_KEY = 'aidanai_huella_v1';
+    const LS_KEY = window.Cuentas262.CLAVES.huella; // 26.2: propia de Cuentas, no compartida con pruebas
     let _soporte = null;
     const enc = new TextEncoder(), dec = new TextDecoder();
     function esMovil() {
@@ -11242,7 +11774,7 @@ window.Huella = (() => {
         return Uint8Array.from(atob(t), c => c.charCodeAt(0)); };
     function _db() {
         return new Promise((ok, mal) => {
-            const req = indexedDB.open('aidanai-huella', 1);
+            const req = indexedDB.open(window.Cuentas262.dbHuella, 1); // 26.2
             req.onupgradeneeded = () => req.result.createObjectStore('claves');
             req.onsuccess = () => ok(req.result);
             req.onerror = () => mal(req.error);
@@ -11251,14 +11783,14 @@ window.Huella = (() => {
     async function _claveMovil(crear) {
         const db = await _db();
         const leer = () => new Promise((ok, mal) => {
-            const r = db.transaction('claves').objectStore('claves').get('clave');
+            const r = db.transaction('claves').objectStore('claves').get('clave:cuentas');
             r.onsuccess = () => ok(r.result || null); r.onerror = () => mal(r.error);
         });
         let clave = await leer();
         if (!clave && crear) {
             clave = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt','decrypt']);
             await new Promise((ok, mal) => {
-                const r = db.transaction('claves','readwrite').objectStore('claves').put(clave, 'clave');
+                const r = db.transaction('claves','readwrite').objectStore('claves').put(clave, 'clave:cuentas');
                 r.onsuccess = () => ok(); r.onerror = () => mal(r.error);
             });
         }
@@ -11298,7 +11830,10 @@ window.Huella = (() => {
             estado.innerText = '✅ Huella activada en este móvil. Al abrir la app verás el botón «Entrar con huella»; el PIN sigue valiendo siempre.';
             bDes.style.display = 'block';
         } else {
-            estado.innerText = 'Pulsa «ACTIVAR HUELLA» y confirma con tu dedo. Después podrás entrar con la huella en este móvil, sin teclear el PIN.';
+            const habiaHuellaCompartida = !!localStorage.getItem(window.Cuentas262.LEGADO.huella);
+            estado.innerText = habiaHuellaCompartida
+                ? 'Desde la 26.2 Cuentas y pruebas tienen huella separada: reactívala una vez aquí con tu dedo y quedará solo para Cuentas. Tu PIN sigue funcionando igual.'
+                : 'Pulsa «ACTIVAR HUELLA» y confirma con tu dedo. Después podrás entrar con la huella en este móvil, sin teclear el PIN.';
             bAct.style.display = 'block';
         }
     }
@@ -11310,14 +11845,14 @@ window.Huella = (() => {
         try {
             const cred = await navigator.credentials.create({ publicKey: {
                 challenge: crypto.getRandomValues(new Uint8Array(32)),
-                rp: { name: 'aiDANaI-Ctas' },
-                user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'dani', displayName: 'Dani' },
+                rp: { name: 'aiDANaI-Ctas · Cuentas' },
+                user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'cuentas', displayName: 'Cuentas' },
                 pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
                 authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
                 timeout: 60000, attestation: 'none'
             }});
             const cifrado = await _cifrarPin(pin);
-            localStorage.setItem(LS_KEY, JSON.stringify({ credId: _b64(cred.rawId), iv: cifrado.iv, ct: cifrado.ct }));
+            localStorage.setItem(LS_KEY, JSON.stringify({ credId: _b64(cred.rawId), iv: cifrado.iv, ct: cifrado.ct, copia: 'cuentas' }));
             if (typeof notify === 'function') notify('✅ Huella activada. La próxima vez entra con tu dedo.', 'success');
         } catch (e) {
             if (typeof notify === 'function') notify('No se activó la huella (cancelada o no disponible). Tu PIN sigue igual.', 'warning');
@@ -11327,7 +11862,7 @@ window.Huella = (() => {
     async function desactivar(avisar) {
         try { localStorage.removeItem(LS_KEY); } catch (e) {}
         try { const db = await _db();
-            await new Promise(ok => { const r = db.transaction('claves','readwrite').objectStore('claves').delete('clave');
+            await new Promise(ok => { const r = db.transaction('claves','readwrite').objectStore('claves').delete('clave:cuentas');
                 r.onsuccess = r.onerror = () => ok(); });
             db.close(); } catch (e) {}
         if (avisar && typeof notify === 'function') notify('Huella desactivada en este móvil. Entrarás con tu PIN.', 'success');
@@ -11358,7 +11893,7 @@ window.Huella = (() => {
             }
             PinSecurity.setSession(pin); // así la copia cifrada v23 se abre igual que con PIN
             window._pinIntentosFallidos = 0; window._pinBloqueadoHasta = 0;
-            window.desbloquearApp();
+            await window.desbloquearApp(); // 26.2: journal descifrado antes de seguir
             if (window.UserConfigManager) { window.UserConfigManager.aplicar(); window.UserConfigManager.iniciar(); }
         } catch (e) {
             _msg('Huella no reconocida o cancelada. Introduce tu PIN.', '#ff5252');
@@ -11385,20 +11920,20 @@ window.Huella = (() => {
 // 2. TECLADO PIN VISUAL (Usando window. variables para evitar choques)
 window.pinActualUI = ""; // Cambiado el nombre para evitar el error 9648
 window.mostrarPin = function() {
-    // Sin PIN configurado no se exige ningún PIN conocido: se entra y se
-    // avisa de crear uno en Ajustes.
-    if (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen()) {
-        window.desbloquearApp();
-        setTimeout(() => { if (typeof notify === 'function') notify('⚠️ Aún no tienes PIN. Créalo en Ajustes > Seguridad.', 'warning'); }, 600);
-        return;
-    }
+    // 26.2: siempre se pide PIN. Si no hay PIN guardado (primera
+    // vez o clave perdida), el teclado crea uno nuevo; nunca se
+    // desbloquea sin pedir nada.
     const pinPad = document.getElementById('pin-pad');
     if (pinPad) pinPad.style.display = 'flex';
     window.pinActualUI = "";
     window.actualizarPuntosPin();
     const msg = document.getElementById('auth-message');
-    if(msg) { msg.innerText = "Introduce PIN"; msg.style.color = "#FFFFFF"; }
-    if (window.Huella) window.Huella.refrescarBotonPin(); // v25: botón huella solo en móvil
+    if(msg) {
+        msg.innerText = (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen())
+            ? "Crea tu PIN de 4 números" : "Introduce PIN";
+        msg.style.color = "#FFFFFF";
+    }
+    if (window.Huella) window.Huella.refrescarBotonPin();
 };
 window._pinIntentosFallidos = 0;
 window._pinBloqueadoHasta = 0;
@@ -11444,7 +11979,15 @@ window.actualizarPuntosPin = function() {
 window.verificarPinCriptografico = async function() {
     if (Date.now() < window._pinBloqueadoHasta) { window.pinActualUI = ""; window.actualizarPuntosPin(); return; }
     let esCorrecto = false;
-    if (typeof PinSecurity !== 'undefined') {
+    if (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen()) {
+        // 26.2: sin PIN guardado se crea con estos 4 números.
+        try {
+            await PinSecurity.guardarNuevo(window.pinActualUI, { skipSave: true });
+            PinSecurity.setSession(window.pinActualUI);
+            esCorrecto = true;
+            setTimeout(() => { if (typeof notify === 'function') notify('🔐 PIN creado para Cuentas. Apúntalo donde guardáis estas cosas.', 'success'); }, 600);
+        } catch (e) { esCorrecto = false; }
+    } else if (typeof PinSecurity !== 'undefined') {
         esCorrecto = await PinSecurity.verificar(window.pinActualUI);
         if (esCorrecto) {
             PinSecurity.setSession(window.pinActualUI);
@@ -11455,7 +11998,7 @@ window.verificarPinCriptografico = async function() {
     
     if (esCorrecto) {
         // 1. Desbloqueamos la aplicación de forma nativa
-        window.desbloquearApp();
+        await window.desbloquearApp(); // 26.2: journal descifrado antes de seguir
         
         // 📌 NUEVO: INTERCEPTOR DE AJUSTES EN EL ARRANQUE SEGURO
         if (window.UserConfigManager) {
@@ -11485,7 +12028,13 @@ window.verificarPinCriptografico = async function() {
     }
 };
 // 4. DESBLOQUEO REAL — versión unificada
-window.desbloquearApp = function() {
+window.desbloquearApp = async function() {
+    if (window._desbloqueo262EnCurso) return window._desbloqueo262EnCurso;
+    window._desbloqueo262EnCurso = (async () => {
+    // 26.2: registro pendiente descifrado con el PIN antes de
+    // cargar datos, para aplicar/archivar con identidad correcta.
+    try { if (window.SyncSeguro && window.SyncSeguro.cargarJournal) await window.SyncSeguro.cargarJournal(); }
+    catch (e) { if (window.AppLog) window.AppLog.warn('desbloquear.journal', e); }
     // 1. Ocultamos la pantalla de bloqueo
     const overlay = document.getElementById('auth-overlay');
     if (overlay) overlay.style.display = 'none';
@@ -11520,6 +12069,8 @@ window.desbloquearApp = function() {
     if (typeof window.AppInitializer !== 'undefined') {
         window.AppInitializer.iniciar();
     }
+    })();
+    try { await window._desbloqueo262EnCurso; } finally { window._desbloqueo262EnCurso = null; }
 };
 // ──────────────────────────────────────────────────────────────────────
 // 🚀 MOTOR DE ARRANQUE CENTRALIZADO (AppInitializer)
@@ -11531,7 +12082,7 @@ this._iniciado = true;
 // 1. MOTOR GRÁFICO DE FONDO (SpaceEngine) — DESACTIVADO (modo AMOLED, ahorro de batería)
 // if (typeof SpaceEngine !== 'undefined') SpaceEngine.start();
     // 1b. Restaurar filtro de usuario persistido
-    const usuarioGuardado = localStorage.getItem('aidanai_ultimo_usuario');
+    const usuarioGuardado = localStorage.getItem(window.Cuentas262.CLAVES.ultimoUsuario);
     window.AppState.filtroUsuario = usuarioGuardado || 'todos';
 
 // 2. UI VISUAL: Pintar el botón según el usuario real (no forzar 'DN' siempre)
@@ -11547,33 +12098,22 @@ setTimeout(() => { this.revisarRecibosProximos(); }, 2000);
 },
 configurarSeguridad: function() {
     if (window._appDesbloqueada) return;
-
-    // Estado virgen: sin PIN configurado se entra directamente (sin PIN
-    // conocido) y se avisa de crear uno en Ajustes > Seguridad.
-    if (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen()) {
-        window.desbloquearApp();
-        setTimeout(() => { if (typeof notify === 'function') notify('⚠️ Aún no tienes PIN. Créalo en Ajustes > Seguridad.', 'warning'); }, 600);
-        return;
-    }
-
+    // 26.2: siempre PIN (o crearlo si no hay). Nunca entrar sin pedir nada.
     sessionStorage.removeItem('aidanai_bio_key');
     sessionStorage.removeItem('temp_pin_session');
-
     const overlay = document.getElementById('auth-overlay');
     if (overlay) overlay.style.display = 'flex';
-
-    // Mostrar solo el PIN
     const pinPad = document.getElementById('pin-pad');
     if (pinPad) pinPad.style.display = 'flex';
-
     window.pinActualUI = "";
     window.actualizarPuntosPin();
     const msg = document.getElementById('auth-message');
     if (msg) {
-        msg.innerText = "Introduce PIN";
+        msg.innerText = (typeof PinSecurity !== 'undefined' && PinSecurity.esVirgen())
+            ? "Crea tu PIN de 4 números" : "Introduce PIN";
         msg.style.color = "#FFFFFF";
     }
-    if (window.Huella) window.Huella.refrescarBotonPin(); // v25: botón huella solo en móvil
+    if (window.Huella) window.Huella.refrescarBotonPin();
 },
 configurarCargaDatos: async function() {
 // A) Configurar botón oculto de subida de Excel local
@@ -12091,7 +12631,8 @@ window.comportamientoTipoActivo = async function(opciones) {
         // Etiquetas coherentes
         if (labelCompra) labelCompra.innerText = 'IMPORTE INVERTIDO (€)';
         const _tickerEtiqueta = ((document.getElementById('cartera-ticker')?.value || 'BTC').toUpperCase().trim() || 'BTC').replace(/[<>&"']/g, ''); // 26.1: sin HTML en la etiqueta
-        if (labelActual) labelActual.innerHTML = 'PRECIO ' + _tickerEtiqueta + '/EUR (€) <span style="font-size:8px;">⚡ API BINANCE</span>';
+        const _esBTCModal = ((document.getElementById('cartera-ticker')?.value || '').toUpperCase().trim() === 'BTC');
+        if (labelActual) labelActual.innerHTML = 'PRECIO ' + _tickerEtiqueta + '/EUR (€)' + (_esBTCModal ? ' <span style="font-size:8px;">⚡ API BINANCE</span>' : ' ← MANUAL'); // 26.2
 
         const precioPrevio = inputActual ? inputActual.value : '';
         const tickerInput = document.getElementById('cartera-ticker');
@@ -12099,7 +12640,9 @@ window.comportamientoTipoActivo = async function(opciones) {
 
         if (avisoApi) {
             avisoApi.style.display = 'block';
-            avisoApi.innerHTML = `Valor total = cantidad × precio actual <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Actualizar precio</span>`;
+            avisoApi.innerHTML = _esBTCModal
+                ? `Valor total = cantidad × precio actual <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Actualizar precio BTC</span>`
+                : 'Precio manual: escríbelo tú en euros. Solo BTC se actualiza solo.'; // 26.2
         }
 
         // Al editar una posición existente conservamos el precio guardado salvo que el usuario pulse Actualizar
@@ -12130,7 +12673,9 @@ window.comportamientoTipoActivo = async function(opciones) {
             if (!conservarPrecio) inputActual.value = '';
             inputActual.placeholder = "Introduce precio manual";
             inputActual.readOnly = false;
-            if (avisoApi) avisoApi.innerHTML = `No se pudo conectar con Binance. Introduce el precio manualmente. <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Reintentar</span>`;
+            if (avisoApi) avisoApi.innerHTML = ticker === 'BTC'
+                ? `No se pudo conectar con Binance. Introduce el precio manualmente. <span onclick="window.refrescarPrecioBTCModal()" style="color:#00B8FF; cursor:pointer; text-decoration:underline; margin-left:8px;">🔄 Reintentar</span>`
+                : 'Precio manual: escríbelo tú en euros. Solo BTC se actualiza solo.'; // 26.2
             labelActual.innerHTML = 'PRECIO ' + _tickerEtiqueta + '/EUR (€) ← MANUAL';
         }
     } else {
@@ -13006,7 +13551,7 @@ window.renderizarCartera = function() {
             const cantStr = cant >= 1 ? cant.toFixed(2) : cant.toFixed(6);
             
             const esCripto = window.esCriptoCartera(pos);
-            const esPrecioAuto = /^Binance/i.test(pos.precioFuente||'') && !!pos.precioActualizadoEn;
+            const esPrecioAuto = window.esBTCCartera(pos) && /^Binance BTC\/EUR$/i.test(pos.precioFuente||'') && !!pos.precioActualizadoEn; // 26.2
             const precioIcon = esPrecioAuto ? '<span style="color:#00B8FF; font-size:10px; margin-left:4px;">⚡</span>' : '<span style="color:#888; font-size:9px; margin-left:4px;">✏️</span>';
             
             const tickerTxt = window.escapeHtmlCartera(pos.ticker || pos.nombre);
@@ -13463,7 +14008,7 @@ window.borrarPosicion = async function(id) {
   if (!confirmado) return;
   window.datosCartera = (window.datosCartera || []).filter(p => String(p.id) !== String(id)); // 26.1
   if (typeof window._registrarBorradosLista === 'function') {
-    window._registrarBorradosLista('aidanai_borrados_cartera', id);
+    window._registrarBorradosLista(window.Cuentas262.CLAVES.borradosCartera, id);
   }
   window.calcularValoresCartera();
   if (typeof recalcularSaldosGlobal === 'function') recalcularSaldosGlobal();
@@ -14358,13 +14903,13 @@ function valorActual(op){
   const lista = window[LISTAS[op.entidad]] || [];
   const SS = window.SyncSeguro;
   const reg = lista.find(x=>SS && SS.claveDe(op.entidad,x)===String(op.id));
-  if (!reg) return 'Ya no existe en los datos actuales';
+  if (!reg) return 'Borrado en OneDrive: si te quedas con OneDrive, no resucita';
   return resumenOp({entidad:op.entidad,tipo:'upsert',registro:reg});
 }
 function journalDeOtraProcedencia(j){
-  const SS=window.SyncSeguro; if(!SS||!j||!j.base) return false;
+  const SS=window.SyncSeguro; if(!SS||!j||!j.ops||!j.ops.length) return false;
   const b=SS.base(); if(!b) return false;
-  return (j.base.origen!==b.origen)||String(j.base.fileId||'')!==String(b.fileId||'')||String(j.base.accountId||'')!==String(b.accountId||'');
+  return !SS.identidadCompatible(j.identidad,b);
 }
 function quitarOp(idx){
   const SS=window.SyncSeguro; const j=SS.leerJournal();
@@ -14389,15 +14934,15 @@ window._syncAplicarOp = async function(idx){
     Object.keys(cfg.cuentas||{}).forEach(n=>{cuentas[n]={nombre:n,tipo:cfg.cuentas[n][0],esInversion:!!cfg.cuentas[n][1],idNuclear:window.FinanceModel?window.FinanceModel.texto.nuclear(n):n};});
     window.mapaCuentas=cuentas; window.listaCuentasConfig=Object.keys(cuentas).sort();
     window.listaConceptosConfig=cfg.conceptos||[]; window.listaBeneficiariosConfig=cfg.beneficiarios||[];
-    if (cfg.pinHash) { try{localStorage.setItem('aidanai_pw_v3',cfg.pinHash);}catch(e){} }
+    if (cfg.pinHash) { try{localStorage.setItem(window.Cuentas262.CLAVES.pin,cfg.pinHash);}catch(e){} }
     window._configModificadaLocal=true;
   } else {
     const clave=LISTAS[op.entidad]; const lista=window[clave]||(window[clave]=[]);
     const i=lista.findIndex(x=>SS.claveDe(op.entidad,x)===String(op.id));
     if (op.tipo==='delete'){
       if (i>=0) lista.splice(i,1);
-      if (op.entidad==='cartera'&&window._registrarBorradosLista) window._registrarBorradosLista('aidanai_borrados_cartera',op.id);
-      if (op.entidad==='fijos'&&window._registrarBorradosLista) window._registrarBorradosLista('aidanai_borrados_fijos',op.id);
+      if (window._claveBorrados&&window._registrarBorradosLista) window._registrarBorradosLista(window._claveBorrados(op.entidad),op.id);
+      if (op.entidad==='movimientos'&&window._registrarBorradosLocales) window._registrarBorradosLocales([op.id]);
     } else {
       const reg=SS.revivir(op.entidad,op.registro);
       if (i>=0) lista[i]=reg; else lista.push(reg);
@@ -14422,9 +14967,8 @@ window._syncDescartarOp = async function(idx){
   }
 };
 window._syncArchivarJournal = async function(){
-  const SS=window.SyncSeguro; const j=SS.leerJournal();
-  try{ localStorage.setItem('aidanai_journal_archivado_'+Date.now(), JSON.stringify(j)); }catch(e){}
-  SS.escribirJournal({version:1,ops:[],base:null});
+  const SS=window.SyncSeguro;
+  await SS.archivarJournal('archivado desde Sincronización'); // cifrado con el PIN
   if (SS) SS.actualizarJournalDesdeEstado();
   if (window.AppState) window.AppState.actualizarSemaforo(window.AppState.hayPendientes()?'amarillo':'verde');
   window.abrirPantallaSync();
@@ -14473,9 +15017,13 @@ window.abrirPantallaSync = function(){
   document.body.appendChild(m);
 };
 
-/* ── LIVE multimoneda con banda de cordura ─────────────────────────── */
-const PARES={BTC:'BTCEUR',ETH:'ETHEUR',LINK:'LINKEUR',ZEC:'ZECEUR'};
-const BANDAS={BTC:[1000,1000000],ETH:[10,100000],LINK:[0.1,1000],ZEC:[1,10000]};
+/* ── LIVE solo BTC (26.2, pedido por Dani) ─────────────────────────
+   Precio automático únicamente BTC. ETH, LINK, ZEC y cualquier
+   otra moneda quedan con precio manual: ninguna llamada automática
+   de precio para ellas, ni en LIVE ni en el modal. No se tocan
+   cantidades ni datos de cartera. */
+const PARES={BTC:'BTCEUR'};
+const BANDAS={BTC:[1000,1000000]};
 window.precioEnBanda=function(ticker,precio,anterior){
   const b=BANDAS[ticker]; if(!b) return false;
   if(!Number.isFinite(precio)||precio<b[0]||precio>b[1]) return false;
@@ -14484,7 +15032,9 @@ window.precioEnBanda=function(ticker,precio,anterior){
   return true;
 };
 window.obtenerPrecioBinance=async function(ticker){
-  const par=PARES[ticker]; if(!par) return null;
+  const t=String(ticker||'').toUpperCase().trim();
+  if(t!=='BTC') return null; // 26.2: sin llamada automática para ETH/LINK/ZEC/otras
+  const par=PARES[t]; if(!par) return null;
   try{
     const r=await window.fetchWithTimeout('https://api.binance.com/api/v3/ticker/price?symbol='+par,{},10000);
     if(!r.ok) return null;
@@ -14496,8 +15046,8 @@ window.obtenerPrecioBinance=async function(ticker){
 };
 window.actualizarPreciosAutomatico=async function(modoSilencioso=false){
   const posiciones=window.datosCartera||[];
-  const cripto=posiciones.filter(p=>window.esCriptoCartera(p)&&PARES[String(p.ticker||'').toUpperCase().trim()]);
-  if(!cripto.length){ if(!modoSilencioso) notify('No hay posiciones BTC, ETH, LINK o ZEC que actualizar','warning'); return; }
+  const cripto=posiciones.filter(p=>window.esBTCCartera(p)); // 26.2: solo BTC
+  if(!cripto.length){ if(!modoSilencioso) notify('No hay posiciones BTC que actualizar. El resto de monedas lleva precio manual.','warning'); return; }
   const btn=document.getElementById('btn-precios-live'),btnDash=document.getElementById('btn-precios-live-dash');
   const icon=document.getElementById('precios-live-icon'),iconDash=document.getElementById('precios-live-icon-dash');
   [btn,btnDash].forEach(b=>{if(b)b.style.opacity='0.5';});
@@ -14557,7 +15107,7 @@ window.refrescarPrecioBTCModal=async function(){
   const tipo=document.getElementById('cartera-tipo'); if(!tipo||!window.esCriptoCartera(tipo.value)) return;
   const ticker=(document.getElementById('cartera-ticker')||{}).value||'';
   const t=ticker.toUpperCase().trim();
-  if(!PARES[t]){ notify('Precio automático solo para BTC, ETH, LINK y ZEC. Escribe el precio a mano.','warning'); return; }
+  if(t!=='BTC'){ notify('Precio automático solo para BTC. Escribe el precio de '+(t||'esta moneda')+' a mano en euros.','warning'); return; }
   const ctx=contextoModal();
   const inp=document.getElementById('cartera-precio-actual'); if(!inp) return;
   inp.placeholder='Consultando...';
@@ -14794,6 +15344,16 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <p>Fíjate en la cajita de aquí arriba: es mi <strong>buscador de la ayuda</strong>. Escribe una palabra —«gasto», «huella», «cartera», sin preocuparte por las tildes— y te llevaré directa al primer tema que habla de eso, con tu palabra pintada de amarillo. Para volver a ver la ayuda entera, toca la ✕ roja grande junto al buscador. Debajo tienes el <strong>índice</strong> con botones para saltar a cada tema, y un botón verde para <strong>compartir esta ayuda por WhatsApp</strong>. Así no tienes que leértela entera cada vez, campeona.</p>
 <blockquote>💛 Tu frase mágica, Norma: «La pastilla verde me dice que todo está guardado». Si arriba ves el ✓ verde con la hora, tus números están a salvo en OneDrive y puedes estar tranquila.</blockquote>
 
+<h2 class="cta-help-seccion">✨ Novedades de la 26.2, en corto</h2>
+<ul>
+<li><strong>Tu llave, solo de Cuentas:</strong> el PIN, los intentos y la huella de Cuentas ya no se mezclan con los de pruebas. Entras con <strong>tu PIN de siempre</strong>; la huella hay que <strong>reactivarla una sola vez</strong> en Ajustes, en la tarjeta 👆 HUELLA, y quedará solo para Cuentas. Si un día falta la clave guardada, la app te pedirá crear un PIN: nunca entra sin pedir nada.</li>
+<li><strong>Red anti-vaciado más fuerte:</strong> si los movimientos, la cartera, los fijos o las cuentas cayeran de golpe a la mitad o menos, la app se para y te pregunta antes de aceptarlo o guardarlo. Si cancelas, todo queda como estaba, sin tocar nada.</li>
+<li><strong>Lo borrado no resucita:</strong> si borras algo a mano, aunque otro móvil toque el Excel después, no vuelve solo. Y si algo se borró en OneDrive mientras tú lo editabas, te saldrá como conflicto para que elijas tú; sin tu permiso, el borrado gana.</li>
+<li><strong>Pendientes con nombre y apellido:</strong> los cambios sin subir van cifrados con tu PIN y marcados como de Cuentas y de vuestro archivo. Si aparecieran pendientes antiguos de otra cuenta o archivo, quedan archivados y no se mezclan con vuestros números.</li>
+<li><strong>Precio automático solo BTC:</strong> el botón ⚡ LIVE actualiza únicamente Bitcoin. ETH, LINK, ZEC y cualquier otra moneda quedan con el precio manual que escribáis, sin cambiarse solas.</li>
+<li>La versión es la <strong>26.2</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+</ul>
+
 <h2 class="cta-help-seccion">✨ Novedades de la 26.1, en corto</h2>
 <ul>
 <li><strong>Importes claros:</strong> si escribes 12.345 al apuntar, son 12,345 €, como lo escribes tú.</li>
@@ -14803,7 +15363,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>Copia de hoy recordada:</strong> si ya hiciste copia, la app lo recuerda aunque la cierres.</li>
 <li><strong>Segunda revisión 26.1:</strong> si tus movimientos o tus cuentas pasaran a cero de golpe, la app te avisa antes de aceptarlo; las fechas de Excel con hora ya no saltan al día siguiente; y dos confirmaciones seguidas se preguntan una detrás de otra, sin dar ninguna por cancelada.</li>
 <li><strong>Huella cuidada:</strong> si el PIN está bloqueado unos minutos por intentos, tu huella no se desactiva.</li>
-<li>La versión es la <strong>26.1</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+<li>Esa fue la versión <strong>26.1</strong>.</li>
 </ul>
 
 <h2 class="cta-help-seccion">🌟 Qué es Cuentas y dónde guarda tus cosas</h2>
@@ -14821,10 +15381,11 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <h3>Con el PIN</h3>
 <p>Escribe tu <strong>PIN de 4 números</strong> tocando el teclado que sale en pantalla. Verás unos puntitos que se rellenan: es normal, así nadie ve tu PIN por encima del hombro. Si te equivocas, toca la flecha de borrar y vuelve a intentarlo con calma, sin prisa y sin examen.</p>
 <h3>Con la huella, como una reina 👑</h3>
-<p>En el móvil puede salir el botón <strong>«Entrar con huella»</strong>: pones el dedo en el lector y entras sin escribir nada. Si todavía no está activada, se activa dentro, en <strong>Ajustes</strong>, en la tarjeta <strong>👆 HUELLA</strong>, tocando <strong>ACTIVAR HUELLA</strong> después de entrar con el PIN. Pídele a Dani que te lo deje puesto y a disfrutar.</p>
+<p>En el móvil puede salir el botón <strong>«Entrar con huella»</strong>: pones el dedo en el lector y entras sin escribir nada. Si todavía no está activada, se activa dentro, en <strong>Ajustes</strong>, en la tarjeta <strong>👆 HUELLA</strong>, tocando <strong>ACTIVAR HUELLA</strong> después de entrar con el PIN. Pídele a Dani que te lo deje puesto y a disfrutar. Desde la 26.2 la huella de Cuentas es solo de Cuentas, separada de la de pruebas: por eso hay que reactivarla una vez, y luego ya queda puesta.</p>
 <ul>
 <li>La huella es <strong>solo en el móvil</strong>: en el ordenador se entra siempre con el PIN, y eso es normal.</li>
 <li>Si la huella falla o la cancelas, no pasa nada: el PIN sigue funcionando igual.</li>
+<li>El PIN de Cuentas es <strong>solo de Cuentas</strong>: cambiarlo aquí no cambia el de pruebas, y al revés. Y si la app no encuentra tu clave guardada, te pedirá crear un PIN nuevo en el teclado; nunca se abre sola sin pedir nada.</li>
 <li>Para <strong>cambiar el PIN</strong>: en Ajustes, tarjeta <strong>🔐 SEGURIDAD · CAMBIAR PIN</strong>, escribe el PIN actual, el nuevo dos veces y toca <strong>ACTUALIZAR PIN</strong>. Hazlo solo si estás segura y apúntalo donde Dani y tú guardáis estas cosas.</li>
 </ul>
 
@@ -14861,7 +15422,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>LIQUIDEZ+INVERSIÓN:</strong> la cifra grande de arriba, lo que tenéis disponible más lo invertido.</li>
 <li><strong>RESUMEN DEL MES:</strong> ingresos, gastos, neto y porcentaje de ahorro. Con el selector de la derecha puedes ver <strong>Este Mes</strong>, <strong>Este Año</strong> o un <strong>Rango...</strong> de fechas que elijas tú. Si tocas las cajitas de ingresos, gastos o neto, te enseño el detalle de qué movimientos forman esa cifra.</li>
 <li><strong>🌊 RÍOS DE DINERO:</strong> un gráfico bonito que muestra por dónde entra y por dónde sale el dinero en el periodo. Es solo para mirar; tocarlo no cambia nada.</li>
-<li><strong>📈 MI CARTERA:</strong> si hay inversiones, aquí ves lo invertido, el valor de mercado, la plusvalía y la rentabilidad. El botón <strong>⚡ LIVE</strong> actualiza precios y <strong>VER DETALLE ❯</strong> te lleva a la cartera en Patrimonio.</li>
+<li><strong>📈 MI CARTERA:</strong> si hay inversiones, aquí ves lo invertido, el valor de mercado, la plusvalía y la rentabilidad. El botón <strong>⚡ LIVE</strong> actualiza solo el precio de <strong>BTC</strong> (las demás monedas llevan precio manual, escrito a mano) y <strong>VER DETALLE ❯</strong> te lleva a la cartera en Patrimonio.</li>
 <li><strong>⚖️ CUENTAS CLARAS:</strong> cuánto ha pagado cada uno de los gastos comunes del mes y quién debe a quién. Te lo explico en su propio tema, más abajo.</li>
 <li><strong>Próximos 15 días:</strong> avisos de los recibos fijos que vienen, para que ningún cargo te pille por sorpresa.</li>
 </ul>
@@ -14933,7 +15494,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li>La <strong>📈 EVOLUCIÓN DEL PATRIMONIO</strong> muestra cómo ha ido creciendo (o no) con el tiempo.</li>
 </ul>
 <h3>Cartera Activa</h3>
-<p>Aquí viven las inversiones, posición a posición: valor invertido, valor de mercado, plusvalía y rentabilidad, el análisis de rendimiento (hoy, este mes, año), la distribución y la <strong>📈 EVOLUCIÓN HISTÓRICA</strong> con rangos 1M, 3M, 6M, 1A y TODO. El botón <strong>⚡ LIVE</strong> actualiza los precios de las criptomonedas que reconoce, y en <strong>📋 MIS POSICIONES</strong> puedes ordenar por valor, beneficio, rentabilidad o nombre.</p>
+<p>Aquí viven las inversiones, posición a posición: valor invertido, valor de mercado, plusvalía y rentabilidad, el análisis de rendimiento (hoy, este mes, año), la distribución y la <strong>📈 EVOLUCIÓN HISTÓRICA</strong> con rangos 1M, 3M, 6M, 1A y TODO. El botón <strong>⚡ LIVE</strong> actualiza solo el precio de <strong>BTC</strong>; ETH, LINK, ZEC y cualquier otra moneda quedan con el precio manual que escribáis, sin actualizarse solas, y en <strong>📋 MIS POSICIONES</strong> puedes ordenar por valor, beneficio, rentabilidad o nombre.</p>
 <p>Con el botón <strong>+ NUEVA</strong> se añade una posición (tipo de activo, cuenta, ticker, cantidad, precio de compra y fecha), y tocando una posición la editas o la borras con <strong>🗑️ BORRAR POSICIÓN</strong>. Esto, Norma, déjaselo a Dani salvo que te lo pida: la cartera es su juguete serio, y tú con mirarla y verla crecer ya haces mucho. 😊 Tocar para mirar, eso sí, no rompe nada.</p>
 
 <h2 class="cta-help-seccion">⚖️ Cuentas claras entre Dani y Norma</h2>
@@ -14977,7 +15538,8 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <h2 class="cta-help-seccion">🛟 Problemas frecuentes, yo te rescato</h2>
 <p><strong>La pastilla está amarilla y pone «copia».</strong><br>Estás con la copia del móvil, seguramente sin conexión o con la sesión caducada. Comprueba que tienes wifi o datos, toca la pastilla y luego <strong>☁️ Conectar con OneDrive</strong> o <strong>Guardar ahora en OneDrive</strong>. Cuando se ponga verde ✓, resuelto.</p>
 <p><strong>La pastilla pone «Pendiente» y no se pone verde.</strong><br>Espera unos segundos con conexión. Si sigue, toca la pastilla para ver qué cambio espera y pulsa <strong>Guardar ahora en OneDrive</strong>. Lo apuntado no se pierde mientras tanto: está guardado en el móvil.</p>
-<p><strong>Pone «⚠ Conflicto».</strong><br>El mismo dato cambió en dos sitios. Toca la pastilla, mira tu cambio y el de OneDrive, y elige <strong>«Quedarme con mi cambio»</strong> o <strong>«Quedarme con OneDrive»</strong>. Si no lo tienes claro, no toques nada y pregúntale a Dani: el conflicto espera sin romperse.</p>
+<p><strong>Pone «⚠ Conflicto».</strong><br>El mismo dato cambió en dos sitios. Toca la pastilla, mira tu cambio y el de OneDrive, y elige <strong>«Quedarme con mi cambio»</strong> o <strong>«Quedarme con OneDrive»</strong>. Si el dato se había borrado en OneDrive, no resucita solo: solo vuelve si tú eliges quedarte con tu cambio. Si no lo tienes claro, no toques nada y pregúntale a Dani: el conflicto espera sin romperse.</p>
+<p><strong>Me pregunta si acepto una caída grande de registros.</strong><br>Es la red anti-vaciado cuidándote, Norma. Si no has borrado tú media lista a propósito, cancela tranquila: todo queda como estaba y no se guarda nada. Si el borrado grande sí era tuyo y a propósito, acepta y quedará registrado como intencionado.</p>
 <p><strong>«¡Han desaparecido mis gastos!»</strong><br>Casi seguro que no han desaparecido: mira el botoncito <strong>DN / D / N</strong> de arriba a la izquierda y déjalo en DN, y en el Diario toca <strong>Quitar Filtros</strong>. Vuelve todo, te lo prometo.</p>
 <p><strong>La huella no entra.</strong><br>Entra con el PIN, que siempre funciona, y luego en Ajustes revisa la tarjeta <strong>👆 HUELLA</strong>. En el ordenador no hay huella: ahí es PIN, y es normal.</p>
 <p><strong>Me pide iniciar sesión en Microsoft.</strong><br>Es la sesión que caduca de vez en cuando, no has roto nada. Toca <strong>☁️ Conectar con OneDrive</strong> y elige la cuenta de casa. Al volver, la pastilla verde ✓ te confirma que ya estás dentro.</p>
