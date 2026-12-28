@@ -565,7 +565,7 @@ body {
                     <svg class="hidden" id="icon-sound-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
                 </button>
                                
-                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700;margin-left:5px">26.3</span></div>
+                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700;margin-left:5px">26.4</span></div>
                 
                 <button type="button" id="ah-btn" class="embedded-ui icon-btn" aria-label="Ayuda de la Calculadora" aria-expanded="false">❓</button>
                 <div id="clock" class="embedded-ui tabular-nums">0:00:00</div>
@@ -665,7 +665,7 @@ body {
                         </label>
                         <span style="color:#666;font-weight:700;">⇄</span>
                         <label class="btc-conv-field">
-                            <input id="conv-btc" type="text" inputmode="decimal" placeholder="0,0000" aria-label="Importe en Bitcoin">
+                            <input id="conv-btc" type="text" inputmode="decimal" value="0,608382" placeholder="0,0000" aria-label="Importe en Bitcoin">
                             <span class="btc-conv-unit">BTC</span>
                         </label>
                     </div>
@@ -741,6 +741,9 @@ body {
             }
 
             this.priceFresh = false;
+            this._convSource = 'btc';
+            const convBtc = document.getElementById('conv-btc');
+            if (convBtc && !convBtc.value.trim()) convBtc.value = '0,608382';
             if (this.state.cryptoCache) {
                 this.renderCryptoData(this.state.cryptoCache);
                 this.updateStatusUI('cached');
@@ -824,6 +827,10 @@ body {
 
         bindEvents() {
             document.getElementById('btn-go-crypto').onclick = () => { 
+                const convBtc = document.getElementById('conv-btc');
+                if (convBtc) convBtc.value = '0,608382';
+                this._convSource = 'btc';
+                this.syncBtcConverter('btc');
                 document.getElementById('view-calculator').classList.remove('active');
                 document.getElementById('view-crypto').classList.add('active');
                 if (!this.state.cryptoCache || Date.now() - this.state.lastFetchTime > 60000) this.fetchPrices();
@@ -861,8 +868,8 @@ body {
             document.getElementById('qs-m-rec').addEventListener('click', () => this.memRecall());
             document.getElementById('qs-m-clr').addEventListener('click', () => this.memClear());
 
-            document.getElementById('conv-eur').addEventListener('input', () => this.syncBtcConverter('eur'));
-            document.getElementById('conv-btc').addEventListener('input', () => this.syncBtcConverter('btc'));
+            document.getElementById('conv-eur').addEventListener('input', () => { this._convSource = 'eur'; this.syncBtcConverter('eur'); });
+            document.getElementById('conv-btc').addEventListener('input', () => { this._convSource = 'btc'; this.syncBtcConverter('btc'); });
 
             document.getElementById('app-modal').addEventListener('click', (e) => {
                 if (e.target.id === 'app-modal') this.closeModal();
@@ -900,6 +907,22 @@ body {
                     }, 480);
                 });
                 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => bsBtn.addEventListener(ev, cancelLong));
+            }
+
+            const acBtn = document.querySelector('.btn[data-key="AC"]');
+            if (acBtn) {
+                const cancelAcLong = () => clearTimeout(this._acTimer);
+                acBtn.addEventListener('pointerdown', (e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    clearTimeout(this._acTimer);
+                    this._acTimer = setTimeout(() => {
+                        this.clearAll();
+                        this.playKeySound('AC');
+                        if (navigator.vibrate) navigator.vibrate(25);
+                        this.showToast('Pantalla borrada');
+                    }, 480);
+                });
+                ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => acBtn.addEventListener(ev, cancelAcLong));
             }
 
             document.addEventListener('keydown', (e) => {
@@ -2255,8 +2278,9 @@ body {
             `;
             const eurEl = document.getElementById('conv-eur');
             const btcEl = document.getElementById('conv-btc');
-            if (eurEl && eurEl.value.trim()) this.syncBtcConverter('eur');
+            if (this._convSource === 'eur' && eurEl && eurEl.value.trim()) this.syncBtcConverter('eur');
             else if (btcEl && btcEl.value.trim()) this.syncBtcConverter('btc');
+            else if (eurEl && eurEl.value.trim()) this.syncBtcConverter('eur');
         },
 
         useBtcInCalc() {
@@ -2588,11 +2612,11 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 <p><strong>100 + 10%</strong> suma el 10% de 100. <strong>100 × 10%</strong> es 10. Y un número solo con % se divide entre 100. Como lo piensas, así lo hace.</p>
 <p>Justo encima del teclado está la fila rápida, siempre visible entera: <strong>+/−</strong> cambia el signo del último número, <strong>+IVA</strong> suma el IVA y <strong>Base</strong> lo quita (de 100 € con IVA al 21% salen 82,64 € de base), siempre <strong>redondeando a céntimos</strong> como en una factura. El botón <strong>21%</strong> cambia el tipo entre 21%, 10% y 4%. <strong>M+</strong> suma lo de pantalla a la memoria, <strong>MR</strong> la trae de vuelta a la cuenta y <strong>MC</strong> la borra; si la memoria está vacía, MR y MC se ven apagados.</p>
 <h2 class="ah-seccion">₿ Bitcoin en euros</h2>
-<p>El botón del gráfico abre Bitcoin <strong>solo en euros</strong>, con precio, gráfico (1 día, 7 días, 30 días o 1 año) y conversor <strong>EUR ⇄ BTC</strong> con los sats. En el conversor también valen los miles en español: escribe 1.250 y son mil doscientos cincuenta euros. «Usar en calc» lleva el precio a la calculadora y «↻ Actualizar» trae precio y gráfico nuevos; si el gráfico falla, su botón «Reintentar» lo vuelve a pedir.</p>
+<p>El botón del gráfico abre Bitcoin <strong>solo en euros</strong>, con precio, gráfico (1 día, 7 días, 30 días o 1 año) y conversor <strong>EUR ⇄ BTC</strong> con los sats, que al abrir Bitcoin muestra por defecto <strong>0,608382 BTC</strong> y su equivalente en euros; puedes cambiar esa cantidad cuando quieras. En el conversor también valen los miles en español: escribe 1.250 y son mil doscientos cincuenta euros. «Usar en calc» lleva el precio a la calculadora y «↻ Actualizar» trae precio y gráfico nuevos; si el gráfico falla, su botón «Reintentar» lo vuelve a pedir.</p>
 <p>Sin conexión no se inventa nada: enseña el <strong>último precio guardado con su hora y su antigüedad</strong> («Guardado 12:03 · hace 2 h») y el conversor avisa en amarillo de que ese precio puede no ser el de ahora. Lo mismo con el gráfico guardado.</p>
 <h2 class="ah-seccion">⌨️ Teclado y trucos</h2>
-<p>Con teclado físico: números, + − × ÷, Enter para igual, retroceso para borrar y Ctrl+C / Ctrl+V para copiar o pegar. Los paréntesis (incluidos negativos como (−5)) y la multiplicación sin signo funcionan, por ejemplo 2(3+4). Manteniendo pulsado <strong>⌫</strong> borras toda la cuenta de una vez. Si una cuenta está mal, sale el aviso y <strong>tu cuenta se queda escrita</strong> para corregirla, no se borra.</p>
-<p>Con una ventana abierta (nota, pegar, borrar cinta o esta ayuda), el botón <strong>atrás</strong> del móvil y la tecla <strong>Escape</strong> cierran solo esa ventana, sin salir de la calculadora ni tocar tu cuenta. Si abres la calculadora desde aiDANaI, el botón <strong>«‹ Inicio»</strong> va arriba, junto a <strong>«‹ Todo»</strong>, para no tapar el 0 ni ninguna tecla. Versión <strong>26.3</strong>.</p>
+<p>Con teclado físico: números, + − × ÷, Enter para igual, retroceso para borrar y Ctrl+C / Ctrl+V para copiar o pegar. Los paréntesis (incluidos negativos como (−5)) y la multiplicación sin signo funcionan, por ejemplo 2(3+4). Manteniendo pulsado <strong>⌫</strong> o <strong>AC</strong> borras toda la pantalla de una vez, sin tocar la cinta. Si una cuenta está mal, sale el aviso y <strong>tu cuenta se queda escrita</strong> para corregirla, no se borra.</p>
+<p>Con una ventana abierta (nota, pegar, borrar cinta o esta ayuda), el botón <strong>atrás</strong> del móvil y la tecla <strong>Escape</strong> cierran solo esa ventana, sin salir de la calculadora ni tocar tu cuenta. Si abres la calculadora desde aiDANaI, el botón <strong>«‹ Inicio»</strong> va arriba, junto a <strong>«‹ Todo»</strong>, para no tapar el 0 ni ninguna tecla. Versión <strong>26.4</strong>.</p>
 </div>
 </section>
 <script>
