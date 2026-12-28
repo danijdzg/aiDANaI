@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.2 · 28-12-2026';
+    window.APP_VERSION = '26.3 · 28-12-2026';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -454,7 +454,16 @@
             echarts: 'https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js'
         };
         const globals = { xlsx: 'XLSX', msal: 'msal', echarts: 'echarts' };
-        const integrity = { msal: 'sha384-HC34/sGr6mESU7p33Bo1s3lWvYOdfDnu05vmaJFpSvHZbTUdKWIOxIn5SuZnqafp' }; // v20: verificado contra el CDN; xlsx/echarts sin verificar, no se inventa
+        // 26.3: SRI de las tres librerías, sha384 calculado el 28-12-2026
+        // descargando los archivos de versión fija (xlsx y msal de su CDN;
+        // echarts del paquete npm oficial 5.4.3, idéntico al de unpkg).
+        // Las fuentes de Google no llevan SRI: su CSS cambia según el
+        // navegador y un hash fijo las bloquearía.
+        const integrity = {
+            msal: 'sha384-HC34/sGr6mESU7p33Bo1s3lWvYOdfDnu05vmaJFpSvHZbTUdKWIOxIn5SuZnqafp',
+            xlsx: 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT',
+            echarts: 'sha384-BQKzmHvQLMCAnL3UtDBA1Al5tFjsCz1wrMlIUA1wkzo14DYkRWjywW+p9pCj0cwd'
+        };
         const promises = {};
         function ensure(name) {
             const globalName = globals[name];
@@ -896,7 +905,9 @@ header {
     top: 0; left: 50%;
     transform: translateX(-50%);
     width: 100%; max-width: 800px;
-    height: 50px !important; min-height: 50px !important;
+    /* 26.3: altura automática (dos filas en móvil) en vez de 50px
+       fijos; .app-main recibe el hueco exacto por corregirEspaciado */
+    height: auto !important; min-height: 50px !important;
     background: rgba(0, 0, 0, 0.80) !important;
     backdrop-filter: blur(20px) !important;
     -webkit-backdrop-filter: blur(20px) !important;
@@ -905,11 +916,11 @@ header {
     z-index: 9999;
     display: flex !important;
     flex-direction: row !important;
-    flex-wrap: nowrap !important;
+    flex-wrap: wrap !important;
     align-items: center !important;
     justify-content: space-between !important;
-    gap: 3px !important;
-    overflow-x: auto !important;
+    gap: 0 !important;
+    overflow-x: hidden !important; /* 26.3: nada se esconde a la derecha */
     scrollbar-width: none !important;
 }
 header::-webkit-scrollbar { display: none !important; }
@@ -917,16 +928,20 @@ header::-webkit-scrollbar { display: none !important; }
 .header-ultra-compact {
     display: flex; width: 100%;
     justify-content: space-between; align-items: center;
-    padding: 0 2px; box-sizing: border-box;
+    padding: 2px 4px; box-sizing: border-box;
+    flex-wrap: wrap; row-gap: 0; /* 26.3: segunda fila si no cabe */
 }
-.h-group { display: flex; align-items: center; gap: 1px; flex-shrink: 0; min-width: 0; } /* v21; v1: gap 1px para que quepa el ❓ de ayuda */
-.h-center { flex: 1 1 auto; justify-content: center; gap: 4px; min-width: 0; overflow: hidden; } /* v21 */
+.h-group { display: flex; align-items: center; gap: 0; flex-shrink: 0; min-width: 0; }
+.h-center { flex: 1 1 auto; justify-content: flex-start; gap: 0; min-width: 0; overflow: hidden; }
+/* 26.3: la fila de atajos (ayuda, lupa, ojo, fijos, ajustes, salir)
+   baja entera a la segunda fila y se reparte a lo ancho */
+.h-group-atajos { flex: 1 1 100%; justify-content: space-between; }
 
 .btn-mini-head {
     background: transparent; border: none;
-    /* v1: iconos de cabecera un poco mas juntos (mismo glifo de 18px)
-       para que el ❓ de ayuda quepa sin tapar la nube ni el resto */
-    padding: 10px 3px; min-width: 24px; min-height: 40px; cursor: pointer;
+    /* 26.3: área de toque mínima 44×44 (el icono sigue de 18px) */
+    padding: 0; min-width: 44px; min-height: 44px; cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     display: flex; align-items: center; justify-content: center;
     color: rgba(255, 255, 255, 0.45);
     transition: color 0.2s, transform 0.15s;
@@ -939,7 +954,7 @@ header::-webkit-scrollbar { display: none !important; }
    (la cabecera solo sale tras PIN/huella; la pantalla de acceso
    no tiene cabecera). Zona tactil 40x40. */
 .btn-ayuda-head {
-    flex: 0 0 auto; width: 40px; height: 40px; min-width: 40px; min-height: 40px;
+    flex: 0 0 auto; width: 44px; height: 44px; min-width: 44px; min-height: 44px; /* 26.3: toque 44 */
     display: flex; align-items: center; justify-content: center;
     padding: 0; margin: 0; border-radius: 50%; cursor: pointer;
     background: rgba(0, 184, 255, 0.14);
@@ -950,9 +965,18 @@ header::-webkit-scrollbar { display: none !important; }
 }
 .btn-ayuda-head:active { transform: scale(0.92); filter: brightness(1.3); }
 .btn-ayuda-head:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-@media (max-width: 400px) {
-    /* Moviles mas estrechos (OnePlus de Norma): un pelin mas juntos */
-    .btn-mini-head { padding-left: 2px; padding-right: 2px; min-width: 22px; }
+/* 26.3: a 393px (OnePlus de Norma) los botones NO se estrechan por
+   debajo de 44px: la cabecera usa dos filas y la pastilla se recorta
+   con «…» antes de empujar a nadie. Foco visible para teclado: */
+.btn-mini-head:focus-visible, #pastilla-guardado:focus-visible,
+#btn-identity-toggle:focus-visible, button:focus-visible,
+a:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 3px solid #00B8FF; outline-offset: 2px;
+}
+#pastilla-guardado {
+    max-width: min(38vw, 150px); overflow: hidden; text-overflow: ellipsis;
+    min-height: 44px; font-size: 13px;
 }
 #mode-local.active, #mode-cloud.active { color: #fff; opacity: 1; }
 
@@ -969,7 +993,7 @@ header::-webkit-scrollbar { display: none !important; }
     flex: 1 1 auto;
     overflow-y: auto !important; overflow-x: hidden !important;
     padding: 0 10px !important;
-    padding-top: calc(50px + 5px) !important;
+    padding-top: calc(96px + 5px) !important; /* 26.3: cabecera de dos filas; corregirEspaciado pone el exacto */
     padding-bottom: calc(var(--bar-height, 70px) + 10px + env(safe-area-inset-bottom, 0px)) !important;
     background-color: var(--c-bg);
     position: relative;
@@ -1349,8 +1373,10 @@ button:active:not(:disabled), .btn:active:not(:disabled) {
 }
 
 .toast {
-    position: fixed; bottom: 90px; left: 50%;
-    transform: translateX(-50%) translateY(20px);
+    /* 26.3: en flujo dentro de #toast-container (antes fixed todos
+       en el mismo sitio y se tapaban unos a otros) */
+    position: relative;
+    transform: translateY(20px);
     background: rgba(10, 10, 10, 0.96);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     border: 1px solid rgba(255,255,255,0.08);
@@ -1366,7 +1392,7 @@ button:active:not(:disabled), .btn:active:not(:disabled) {
     overflow-wrap: anywhere; line-height: 1.35; text-align: left; pointer-events: auto;
     border-radius: 16px;
 }
-.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.show { opacity: 1; transform: translateY(0); }
 .toast.success { border-color: var(--c-success); color: var(--c-success); box-shadow: 0 0 16px rgba(57,255,20,0.2); }
 .toast.error   { border-color: var(--c-danger);  color: var(--c-danger);  box-shadow: 0 0 16px rgba(255,46,77,0.2); }
 .toast.info    { border-color: var(--c-primary); color: var(--c-primary); box-shadow: 0 0 16px rgba(0,184,255,0.2); }
@@ -2111,20 +2137,20 @@ input:not(:placeholder-shown) + .btn-clear-input { opacity: 1; pointer-events: a
 <header>
 <div class="header-ultra-compact">
 <div class="h-group" style="display: flex; align-items: center; gap: 2px;">
-<button id="btn-identity-toggle" class="btn-ciclo green-bg" onclick="toggleUsuario()" style="width: 36px !important; height: 36px !important; min-width: 36px !important; padding: 0 !important; display: flex; justify-content: center; align-items: center; border-radius: 50% !important; flex-shrink: 0; font-size: 13px !important; font-weight: 900 !important; letter-spacing: 0 !important; margin-left: 0;">
+<button id="btn-identity-toggle" class="btn-ciclo green-bg" onclick="toggleUsuario()" aria-label="Cambiar de quién son los números: Dani y Norma, Dani o Norma" style="width: 44px !important; height: 44px !important; min-width: 44px !important; min-height: 44px !important; padding: 0 !important; display: flex; justify-content: center; align-items: center; border-radius: 50% !important; flex-shrink: 0; font-size: 13px !important; font-weight: 900 !important; letter-spacing: 0 !important; margin-left: 0;">
 DN
 </button>
 </div>
 <div class="h-group h-center" style="display: flex; align-items: center; gap: 2px;">
-<button type="button" id="pastilla-guardado" onclick="if(window.abrirPantallaSync)window.abrirPantallaSync()" title="Estado de guardado — toca para ver sincronización" aria-label="Estado de guardado, ver sincronización" style="font-size:13px;font-weight:800;color:#FFD60A;white-space:nowrap;cursor:pointer;min-width:74px;min-height:38px;padding:4px 5px;overflow:visible;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:999px;flex-shrink:0;">Pendiente</button><div id="semaforo-dot" style="width: 12px; height: 12px; border-radius: 50%; background-color: #FF2E4D; box-shadow: 0 0 8px #FF2E4D; transition: all 0.3s ease; flex-shrink: 0;"></div>
-<button class="btn-mini-head tool-yellow" id="mode-local" onclick="cambiarModo('local')">
+<button type="button" id="pastilla-guardado" onclick="if(window.abrirPantallaSync)window.abrirPantallaSync()" title="Estado de guardado — toca para ver sincronización" aria-label="Estado de guardado, ver sincronización" style="font-size:13px;font-weight:800;color:#FFD60A;white-space:nowrap;cursor:pointer;min-width:74px;min-height:44px;padding:4px 8px;overflow:hidden;text-overflow:ellipsis;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:999px;flex-shrink:0;">Pendiente</button><div id="semaforo-dot" style="width: 12px; height: 12px; border-radius: 50%; background-color: #FF2E4D; box-shadow: 0 0 8px #FF2E4D; transition: all 0.3s ease; flex-shrink: 0;"></div>
+<button class="btn-mini-head tool-yellow" id="mode-local" onclick="cambiarModo('local')" aria-label="Modo archivo local">
 <span class="material-icons">folder</span>
 </button>
-<button class="btn-mini-head tool-blue" id="mode-cloud" onclick="cambiarModo('cloud', {avisarSinBase:true})">
+<button class="btn-mini-head tool-blue" id="mode-cloud" onclick="cambiarModo('cloud', {avisarSinBase:true})" aria-label="Modo OneDrive">
 <span class="material-icons">cloud</span>
 </button>
 <input type="file" id="file-input" accept=".xlsx, .xls" style="display: none;">
-<button id="btn-load-local" class="btn-mini-head tool-purple" onclick="document.getElementById('file-input').click()">
+<button id="btn-load-local" class="btn-mini-head tool-purple" onclick="document.getElementById('file-input').click()" aria-label="Cargar un Excel local">
 <span class="material-icons">upload</span>
 </button>
 <button id="btn-load-cloud" class="btn-mini-head tool-blue" style="display:none" onclick="iniciarCargaNube()" aria-label="Cargar desde OneDrive">
@@ -2134,7 +2160,7 @@ DN
 <span class="material-icons">save</span>
 </button>
 </div>
-<div class="h-group">
+<div class="h-group h-group-atajos">
 <button type="button" id="btn-ayuda-cuentas" class="btn-ayuda-head" aria-label="Ayuda" title="Ayuda" aria-haspopup="dialog" aria-controls="cta-help-overlay" aria-expanded="false" onclick="if(window.abrirAyudaCuentas)window.abrirAyudaCuentas(this)">❓</button>
 <button class="btn-mini-head tool-blue" onclick="abrirSpotlight()" aria-label="Buscar"><span class="material-icons">search</span></button>
 <button id="btn-caja-fuerte" class="btn-mini-head tool-yellow" onclick="toggleCajaFuerte()" aria-label="Ocultar importes"><span class="material-icons" id="icono-ojo">visibility</span></button>
@@ -2994,7 +3020,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.2 · 28-12-2026</div>
+        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.3 · 28-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -3091,6 +3117,8 @@ DN
 <label class="input-label-mini">FRECUENCIA DE REPETICIÓN</label>
 <select id="m-frecuencia-recurrente" onchange="alternarDiasSemana()" class="input-field-cockpit" style="margin-bottom: 10px;">
 <option value="Mensual">Mensual</option>
+<option value="Trimestral">Trimestral (cada 3 meses)</option>
+<option value="Semestral">Semestral (cada 6 meses)</option>
 <option value="Diario">Diario</option>
 <option value="Semanal">Semanal</option>
 <option value="Anual">Anual</option>
@@ -3879,7 +3907,7 @@ window._obtenerBorradosLocales = function() {
     try {
         const raw = JSON.parse(localStorage.getItem(window._TOMBSTONES_KEY) || '{}');
         const ahora = Date.now();
-        const maxEdadMs = 7 * 24 * 60 * 60 * 1000; // 7 días
+        const maxEdadMs = 30 * 24 * 60 * 60 * 1000; // 26.3: 30 días (antes 7)
         const limpio = {};
         let cambio = false;
         Object.keys(raw || {}).forEach(id => {
@@ -3921,7 +3949,7 @@ window._obtenerBorradosLista = function(clave) {
     try {
         const raw = JSON.parse(localStorage.getItem(clave) || '{}');
         const ahora = Date.now();
-        const maxEdadMs = 7 * 24 * 60 * 60 * 1000;
+        const maxEdadMs = 30 * 24 * 60 * 60 * 1000; // 26.3: 30 días (antes 7)
         const limpio = {};
         let cambio = false;
         Object.keys(raw || {}).forEach(id => {
@@ -5153,25 +5181,64 @@ window.irPestana = function(pestanaId) {
 window.notify = function(mensaje, tipo = 'info', accion) {
 const tipoNorm = { ok: 'success', err: 'error', normal: 'info' }[tipo] || tipo;
 window.estadoConexion = navigator.onLine ? tipoNorm : 'error';
-if (tipoNorm === 'loading') return;
 let container = document.getElementById('toast-container');
 if (!container) {
     container = document.createElement('div');
     container.id = 'toast-container';
+    container.setAttribute('aria-live', 'polite');
     container.style.cssText = 'position:fixed;bottom:90px;left:50%;transform:translateX(-50%);z-index:99998;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;pointer-events:none;width:94%;max-width:400px;';
     document.body.appendChild(container);
 }
+// 26.3 · Cola de avisos: máximo 3 visibles a la vez; el resto espera
+// su turno en vez de taparse unos a otros. Los repetidos seguidos se
+// funden en uno. El aviso de carga («Sincronizando…», «Guardando…»)
+// es uno solo, visible, y se retira al llegar el resultado o a los
+// 20 s si nadie lo cierra.
+const _cola = window._colaToasts263 = window._colaToasts263 || [];
+const _visibles = () => container.querySelectorAll('.toast').length;
+const _quitarCarga = () => {
+    const carga = container.querySelector('.toast-loading-263');
+    if (carga) { carga.classList.remove('show'); setTimeout(() => carga.remove(), 250); }
+};
+if (tipoNorm === 'loading') {
+    _quitarCarga();
+    const t = document.createElement('div');
+    t.className = 'toast info toast-loading-263';
+    t.setAttribute('role', 'status');
+    const sp = document.createElement('span');
+    sp.textContent = '⏳ ' + mensaje;
+    sp.style.flex = '1';
+    t.appendChild(sp);
+    container.appendChild(t);
+    setTimeout(() => t.classList.add('show'), 10);
+    clearTimeout(window._timerCarga263);
+    window._timerCarga263 = setTimeout(_quitarCarga, 20000);
+    return;
+}
+_quitarCarga();
+clearTimeout(window._timerCarga263);
+if (_cola.some(q => q.mensaje === mensaje && q.tipoNorm === tipoNorm) ||
+    Array.from(container.querySelectorAll('.toast span')).some(sp => sp.textContent === mensaje)) return;
+if (_visibles() >= 3) { _cola.push({ mensaje, tipoNorm, accion }); return; }
 const toast = document.createElement('div');
 toast.className = `toast ${tipoNorm}`;
+toast.style.pointerEvents = 'auto'; // 26.3: su ✕/acción se puede tocar
 const span = document.createElement('span');
 span.textContent = mensaje;
 span.style.flex = '1';
 toast.appendChild(span);
-const cerrar = () => { toast.classList.remove('show'); setTimeout(() => { if (toast.parentNode === container) container.removeChild(toast); }, 400); };
+const cerrar = () => {
+    toast.classList.remove('show');
+    setTimeout(() => {
+        if (toast.parentNode === container) container.removeChild(toast);
+        const sig = (window._colaToasts263 || []).shift(); // 26.3: entra el siguiente
+        if (sig) window.notify(sig.mensaje, sig.tipoNorm, sig.accion);
+    }, 400);
+};
 if (accion && accion.texto && typeof accion.fn === 'function') {
     const b = document.createElement('button');
     b.textContent = accion.texto;
-    b.style.cssText = 'flex-shrink:0;background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:6px 10px;font-weight:800;cursor:pointer;min-height:36px;';
+    b.style.cssText = 'flex-shrink:0;background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:6px 12px;font-weight:800;cursor:pointer;min-height:44px;pointer-events:auto;';
     b.onclick = () => { cerrar(); accion.fn(); };
     toast.appendChild(b);
 }
@@ -5179,7 +5246,7 @@ if (accion && accion.texto && typeof accion.fn === 'function') {
 if (tipoNorm === 'error' || tipoNorm === 'warning') {
     const x = document.createElement('button');
     x.textContent = '✕'; x.setAttribute('aria-label', 'Cerrar aviso');
-    x.style.cssText = 'flex-shrink:0;background:transparent;color:inherit;border:none;font-size:13px;cursor:pointer;min-width:36px;min-height:36px;';
+    x.style.cssText = 'flex-shrink:0;background:transparent;color:inherit;border:none;font-size:13px;cursor:pointer;min-width:44px;min-height:44px;pointer-events:auto;';
     x.onclick = cerrar;
     toast.appendChild(x);
     container.appendChild(toast);
@@ -5308,7 +5375,14 @@ const PinSecurity = (() => {
     }
     async function _nuevoHash(pin) {
         const salt = crypto.getRandomValues(new Uint8Array(16));
-        const iter = 210000;
+        // 26.3: 600.000 iteraciones (recomendación OWASP para
+        // PBKDF2-SHA256). El formato ya guarda las iteraciones, así
+        // que los hashes viejos (210.000) siguen verificando y se
+        // migran solos al entrar bien (ver verificar). El PIN sigue
+        // siendo de 4 números: esto encarece probar todos los PIN
+        // contra el Excel, pero no convierte 4 dígitos en una
+        // contraseña fuerte; el límite honesto va en la ayuda.
+        const iter = 600000;
         return 'pbkdf2$' + iter + '$' + _b64(salt) + '$' + await _pbkdf2(pin, salt, iter);
     }
     async function guardarNuevo(pin, opts) {
@@ -5350,8 +5424,12 @@ const PinSecurity = (() => {
         } catch (e) { ok = false; }
         if (ok) {
             try { localStorage.removeItem(window.Cuentas262.CLAVES.intentos); } catch(e) {}
-            if (!stored.startsWith('pbkdf2$')) {
-                // Migración transparente: mismo PIN, hash fuerte desde ahora.
+            const _iterGuardadas = stored.startsWith('pbkdf2$')
+                ? parseInt(stored.split('$')[1], 10) : 0;
+            if (!stored.startsWith('pbkdf2$') || _iterGuardadas < 600000) {
+                // Migración transparente: mismo PIN, hash fuerte desde
+                // ahora (26.3: también sube 210.000 → 600.000). El hash
+                // nuevo sube al Excel en el siguiente guardado normal.
                 try { localStorage.setItem(STORAGE_KEY, await _nuevoHash(pin)); } catch(e) {}
             }
         } else {
@@ -5367,7 +5445,7 @@ const PinSecurity = (() => {
         return !_storedEsHash(localStorage.getItem(STORAGE_KEY));
     }
     function bloqueadoHasta() { try { const it = JSON.parse(localStorage.getItem(window.Cuentas262.CLAVES.intentos) || '{}'); return (it && Number(it.hasta)) || 0; } catch (e) { return 0; } } // 26.1
-    return { guardarNuevo, verificar, setSession, getSession, esVirgen, hashear: _hash, bloqueadoHasta };
+    return { guardarNuevo, verificar, setSession, getSession, esVirgen, hashear: _hash, bloqueadoHasta, nuevoHash: _nuevoHash }; // 26.3: nuevoHash para preparar el cambio sin confirmar aún
 })();
 window.PinSecurity = PinSecurity; // 26.2
 
@@ -6428,6 +6506,7 @@ if (this.accountId && String(this.accountId) !== id) {
     if (window.SyncSeguro) window.SyncSeguro.invalidarBase();
 }
 this.accountId = id;
+this._nombreVerificado263 = null; // 26.3: otra cuenta, verificar de nuevo
 try {
     localStorage.setItem(window.Cuentas262.CLAVES.cuenta, id);
     this.fileId = localStorage.getItem(window.Cuentas262.CLAVES.archivoPrefijo + id);
@@ -6438,6 +6517,7 @@ if (this.msalInstance && typeof this.msalInstance.setActiveAccount === 'function
 }
 }
 _guardarFileId(id) {
+if (String(this.fileId || '') !== String(id || '')) this._nombreVerificado263 = null; // 26.3
 this.fileId = id || null;
 try {
     if (id && this.accountId) localStorage.setItem(window.Cuentas262.CLAVES.archivoPrefijo + this.accountId, id);
@@ -6511,6 +6591,26 @@ this._tokenPromise = (async () => {
                 return this._storeToken(response);
             } catch (popupError) {
                 this._clearTokenCache();
+                // 26.3 (error 7): si la emergente está bloqueada, misma
+                // salida que en login(): conectar en esta misma ventana
+                // en vez de dejar la sesión caducada sin camino. Dentro
+                // de Todo (iframe) se abre Cuentas a pantalla completa.
+                const esPopup263 = /popup|window|blocked|empty_window/i.test(
+                    String((popupError && (popupError.errorCode || popupError.message)) || popupError));
+                if (esPopup263 && window.self !== window.top) {
+                    try { localStorage.setItem("aidanai_conectar_al_abrir", String(Date.now())); } catch (err) {}
+                    notify("Abriendo Cuentas a pantalla completa para conectar con OneDrive…", "loading");
+                    window.top.location.href = redirectExacta + "?volver=todo";
+                    throw new Error("Abriendo Cuentas a pantalla completa para conectar…");
+                }
+                if (esPopup263) {
+                    notify("Conectando con Microsoft en esta misma ventana…", "loading");
+                    await this.msalInstance.loginRedirect({
+                        scopes: request.scopes,
+                        prompt: "select_account"
+                    });
+                    throw new Error("Redirigiendo a Microsoft…");
+                }
                 notify("Sesión caducada. Por favor, vuelve a entrar.", "error");
                 throw new Error("Sesión caducada de Microsoft. Debes volver a iniciar sesión.");
             }
@@ -6580,6 +6680,38 @@ throw new Error("❌ No encuentro 'aidanai-ctas.xlsx' en tu OneDrive. Asegúrate
 throw new Error("OneDrive respondió " + res.status + " al buscar 'aidanai-ctas.xlsx'. Puede ser la sesión caducada; vuelve a conectar.");
 }
 }
+// 26.3 (error 11): el ID recordado se verifica por NOMBRE antes de
+// usarlo para escribir. Si el archivo se renombró, se sustituyó o el
+// ID apunta a otra cosa, se bloquea y se avisa: nunca se escribe en
+// un archivo que no se llame aidanai-ctas.xlsx. Se recuerda la
+// verificación por cuenta+ID para no pedir metadatos en cada guardado
+// de la misma sesión; un ID nuevo siempre se verifica.
+async _verificarNombreArchivo(id, token) {
+    const clave = String(this.accountId || '') + '|' + String(id || '');
+    if (this._nombreVerificado263 === clave) return true;
+    const res = await window.fetchWithTimeout(
+        `https://graph.microsoft.com/v1.0/me/drive/items/${id}?$select=name,id`,
+        { headers: { Authorization: `Bearer ${token}` } }, 30000);
+    if (res.status === 404) {
+        this._guardarFileId(null);
+        this.lastETag = null;
+        this._ultimaDescarga = null;
+        if (window.SyncSeguro) window.SyncSeguro.invalidarBase();
+        const err = new Error("El archivo recordado ya no existe en OneDrive. No se ha escrito nada; vuelve a conectar para localizar 'aidanai-ctas.xlsx'.");
+        err.code = 'ARCHIVO_NO_CUADRA';
+        throw err;
+    }
+    if (!res.ok) throw new Error("OneDrive respondió " + res.status + " al comprobar el archivo. No se ha escrito nada.");
+    const datos = await res.json();
+    if (!datos || String(datos.name || '') !== 'aidanai-ctas.xlsx') {
+        const err = new Error("El archivo recordado se llama '" + String((datos && datos.name) || '(sin nombre)') +
+            "' y no 'aidanai-ctas.xlsx'. Por seguridad no se ha escrito nada. Revisa OneDrive o vuelve a conectar.");
+        err.code = 'ARCHIVO_NO_CUADRA';
+        throw err;
+    }
+    this._nombreVerificado263 = clave;
+    return true;
+}
 // --- 3. LECTURA BINARIA (DESCARGA EXACTA DEL ARCHIVO) ---
 async descargarDatosBinario() {
 if(window.mostrarEstado) notify("📥 Leyendo nube (Modo Binario)...", "loading");
@@ -6618,6 +6750,11 @@ for (let intento = 0; intento < 3 && !arrayBuffer; intento++) {
     eTagVerificado = eTagDespues || eTagAntes;
 }
 if (!arrayBuffer) throw new Error("El archivo de OneDrive está cambiando continuamente. Inténtalo de nuevo en unos segundos.");
+// 26.3 (errores 8-10): descarga vacía o truncada = fallo, nunca un
+// libro válido: no se toca el estado bueno ni se pinta verde.
+if (!arrayBuffer.byteLength || arrayBuffer.byteLength < 100) {
+    throw new Error("La descarga de OneDrive llegó vacía. Se conserva lo que ya tenías; inténtalo de nuevo.");
+}
 this.lastETag = eTagVerificado;
 // Aún NO es base: la base se fija solo tras parsear y validar el libro.
 this._ultimaDescarga = { accountId: this.accountId, fileId: id, eTag: eTagVerificado, origen: 'nube' };
@@ -6658,6 +6795,8 @@ if (!window.SyncSeguro || !window.SyncSeguro.puedeGuardarNube(this.accountId, id
 if (expectedETag && String(window.SyncSeguro.base().eTag) !== String(expectedETag)) {
     throw { code: 'CONFLICT_412', message: 'La base cambió desde la foto de guardado' };
 }
+// 26.3 (error 11): nombre comprobado antes de escribir, siempre.
+await this._verificarNombreArchivo(id, token);
 headers['If-Match'] = expectedETag || window.SyncSeguro.base().eTag;
 // Timeout adaptativo seguro (mín. 15s para evitar cortes prematuros en móvil 4G)
 const controller = new AbortController();
@@ -6907,71 +7046,123 @@ else if (typeof actualizarDashboard === 'function') actualizarDashboard();
 // 🛡️ MOTOR DE SEGURIDAD (BACKUPS)
 // ==========================================
 window.crearBackupNube = async function(forzarManual = false) {
-    if (!window.modoNube) {
-if(forzarManual) notify("⚠️ Conecta la nube para backups", "warning");
-return;
-}
-try {
-if(forzarManual) notify("🛡️ Asegurando datos...", "loading");
-const token = await oneDrive.getToken();
-const fileId = await oneDrive.getFileId();
-// Usamos el ID de carpeta cacheado si existe para evitar un GET innecesario
-let folderId = oneDrive.backupFolderId;
-const resolverCarpetaBackup = async () => {
-    const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
-    const resSearch = await window.fetchWithTimeout(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } }, 30000);
-    if (!resSearch.ok) throw new Error('Error buscando carpeta de backup (' + resSearch.status + ')');
-    const dataSearch = await resSearch.json();
-    if (dataSearch.value && dataSearch.value.length > 0 && dataSearch.value[0].id) {
-        return dataSearch.value[0].id;
+    // 26.3 (error 15): la copia se construye desde el ESTADO ACTUAL
+    // de la app, incluidos los cambios pendientes de subir (antes se
+    // copiaba el archivo de la nube tal cual, sin los pendientes, y se
+    // decía «creado» con la copia aún en curso en el servidor).
+    // Éxito solo tras confirmar la subida, y rotación: se conservan
+    // las últimas 10 copias de la carpeta AIDANAI_SEGURIDAD.
+    if (window._backupNubeEnCurso263) {
+        if (forzarManual) notify("🛡️ Ya se está haciendo una copia…", "loading");
+        return false;
     }
-    const resNew = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root/children", {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ "name": "AIDANAI_SEGURIDAD", "folder": {} })
-    }, 30000);
-    if (!resNew.ok) throw new Error('Error creando carpeta de backup (' + resNew.status + ')');
-    const dataNew = await resNew.json();
-    if (!dataNew || !dataNew.id) throw new Error('Respuesta inválida al crear carpeta de backup');
-    return dataNew.id;
-};
-if (!folderId) {
-    folderId = await resolverCarpetaBackup();
-    oneDrive._guardarBackupFolderId(folderId);
-}
-const fechaHora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-const urlCopy = `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/copy`;
-let resCopy = await window.fetchWithTimeout(urlCopy, {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
-}, 30000);
-if (resCopy.status === 404) {
-    // La carpeta cacheada pudo borrarse manualmente: la resolvemos y reintentamos una vez
-    oneDrive._guardarBackupFolderId(null);
-    folderId = await resolverCarpetaBackup();
-    oneDrive._guardarBackupFolderId(folderId);
-    resCopy = await window.fetchWithTimeout(urlCopy, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ "name": `aidanai_backup_${fechaHora}.xlsx`, "parentReference": { "id": folderId } })
-    }, 30000);
-}
-if (!resCopy.ok && resCopy.status !== 202) throw new Error('Error copiando backup (' + resCopy.status + ')');
-if(forzarManual) notify("✅ Backup creado en OneDrive", "success");
-// ✅ FIX BUG-2: actualizarInfoBackup nunca era llamada → indicador siempre decía
-// "No se ha hecho backup hoy" aunque se hubiera hecho correctamente.
-if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
-} catch (e) {
-    window.AppLog && AppLog.warn('crearBackupNube', e);
-    if (forzarManual) notify('❌ No se pudo crear el backup', 'error');
-}
+    if (!window.modoNube) {
+        if (forzarManual) notify("⚠️ Conecta la nube para backups", "warning");
+        return false;
+    }
+    if (!Array.isArray(window.datos) || window.datos.length === 0) {
+        if (forzarManual) notify("⚠️ No hay datos cargados: no se hace copia vacía", "warning");
+        return false;
+    }
+    window._backupNubeEnCurso263 = true;
+    try {
+        const pendientes = (window.SyncSeguro && window.SyncSeguro.hayPendientes())
+            ? window.SyncSeguro.leerJournal().ops.length : 0;
+        if (forzarManual) notify(pendientes
+            ? "🛡️ Haciendo copia con tus " + pendientes + " cambio(s) pendiente(s) incluidos…"
+            : "🛡️ Asegurando datos...", "loading");
+        // Foto del estado actual (con pendientes) antes de tocar red.
+        const payload = window._construirPayloadExcel(window.datos || []);
+        const buf = await window._serializarExcelRapido(payload);
+        if (!buf || !buf.byteLength) throw new Error('No se pudo generar el Excel de la copia');
+        const token = await oneDrive.getToken();
+        await oneDrive.getFileId(); // fija/valida la cuenta activa
+        let folderId = oneDrive.backupFolderId;
+        const resolverCarpetaBackup = async () => {
+            const urlSearch = "https://graph.microsoft.com/v1.0/me/drive/root/children?$filter=name eq 'AIDANAI_SEGURIDAD'&$select=id";
+            const resSearch = await window.fetchWithTimeout(urlSearch, { headers: { 'Authorization': `Bearer ${token}` } }, 30000);
+            if (!resSearch.ok) throw new Error('Error buscando carpeta de backup (' + resSearch.status + ')');
+            const dataSearch = await resSearch.json();
+            if (dataSearch.value && dataSearch.value.length > 0 && dataSearch.value[0].id) {
+                return dataSearch.value[0].id;
+            }
+            const resNew = await window.fetchWithTimeout("https://graph.microsoft.com/v1.0/me/drive/root/children", {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ "name": "AIDANAI_SEGURIDAD", "folder": {} })
+            }, 30000);
+            if (!resNew.ok) throw new Error('Error creando carpeta de backup (' + resNew.status + ')');
+            const dataNew = await resNew.json();
+            if (!dataNew || !dataNew.id) throw new Error('Respuesta inválida al crear carpeta de backup');
+            return dataNew.id;
+        };
+        if (!folderId) {
+            folderId = await resolverCarpetaBackup();
+            oneDrive._guardarBackupFolderId(folderId);
+        }
+        const fechaHora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const nombreCopia = `aidanai_backup_${fechaHora}.xlsx`;
+        const subirCopia = async (carpeta) => window.fetchWithTimeout(
+            `https://graph.microsoft.com/v1.0/me/drive/items/${carpeta}:/${nombreCopia}:/content?@microsoft.graph.conflictBehavior=fail`,
+            { method: 'PUT',
+              headers: { 'Authorization': `Bearer ${token}`,
+                         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+              body: buf }, 90000);
+        let resSubida = await subirCopia(folderId);
+        if (resSubida.status === 404) {
+            // La carpeta recordada ya no existe: resolver y reintentar una vez.
+            oneDrive._guardarBackupFolderId(null);
+            folderId = await resolverCarpetaBackup();
+            oneDrive._guardarBackupFolderId(folderId);
+            resSubida = await subirCopia(folderId);
+        }
+        if (!resSubida.ok) throw new Error('Error subiendo la copia (' + resSubida.status + ')');
+        const datosCopia = await resSubida.json().catch(() => null);
+        if (!datosCopia || datosCopia.name !== nombreCopia) {
+            throw new Error('OneDrive no confirmó la copia; no se da por hecha');
+        }
+        // Rotación: últimas 10 copias aidanai_backup_*.xlsx de ESA
+        // carpeta; las viejas se borran. Si la rotación falla, la
+        // copia nueva sigue siendo válida y se avisa sin dramatizar.
+        let borradas = 0;
+        try {
+            const resLista = await window.fetchWithTimeout(
+                `https://graph.microsoft.com/v1.0/me/drive/items/${folderId}/children?$select=id,name,createdDateTime&$top=200`,
+                { headers: { 'Authorization': `Bearer ${token}` } }, 30000);
+            if (resLista.ok) {
+                const lista = ((await resLista.json()).value || [])
+                    .filter(f => /^aidanai_backup_.*\.xlsx$/i.test(String(f.name || '')))
+                    .sort((a, b) => String(b.createdDateTime || b.name).localeCompare(String(a.createdDateTime || a.name)));
+                for (const vieja of lista.slice(10)) {
+                    const resDel = await window.fetchWithTimeout(
+                        `https://graph.microsoft.com/v1.0/me/drive/items/${vieja.id}`,
+                        { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } }, 30000);
+                    if (resDel.ok || resDel.status === 204) borradas++;
+                }
+            }
+        } catch (eRot) { window.AppLog && AppLog.warn('crearBackupNube:rotacion', eRot); }
+        if (typeof actualizarInfoBackup === 'function') actualizarInfoBackup(true);
+        if (forzarManual) notify("✅ Copia creada en OneDrive" +
+            (pendientes ? " (con tus cambios pendientes incluidos)" : "") +
+            (borradas ? " · " + borradas + " copia(s) antigua(s) retirada(s), quedan las últimas 10" : ""),
+            "success");
+        return true;
+    } catch (e) {
+        window.AppLog && AppLog.warn('crearBackupNube', e);
+        if (forzarManual) notify('❌ No se pudo crear la copia: ' + String((e && e.message) || e).slice(0, 140), 'error');
+        return false;
+    } finally {
+        window._backupNubeEnCurso263 = false;
+    }
 };
 // ==========================================
 // 🔄 GESTIÓN DE DATOS UNIFICADA (LOCAL Y NUBE)
 // ==========================================
 // 1. INICIAR CARGA DESDE LA NUBE (Conectar al botón HTML)
 window.iniciarCargaNube = async function() {
+    // 26.3: doble toque en conectar = una sola conexión en curso.
+    if (window._iniciarCargaEnCurso263) return window._iniciarCargaEnCurso263;
+    window._iniciarCargaEnCurso263 = (async () => {
     try {
         if(window.mostrarEstado) window.mostrarEstado("Conectando con Microsoft...", "normal");
         
@@ -7009,6 +7200,9 @@ window.iniciarCargaNube = async function() {
     } catch (e) {
         notify("❌ Error de conexión: " + String((e && e.message) || e).slice(0, 160), "error");
     }
+    })();
+    try { return await window._iniciarCargaEnCurso263; }
+    finally { window._iniciarCargaEnCurso263 = null; }
 };
 // 2. LÓGICA DE DESCARGA DE ONEDRIVE
 async function cargarDesdeNube(esSilencioso = false) {
@@ -7041,11 +7235,17 @@ async function cargarDesdeNube(esSilencioso = false) {
         // AHORA: oneDrive.loadFile devuelve el Workbook YA PROCESADO (Rápido)
         const wb = await oneDrive.loadFile();
         await procesarLibroLeido(wb, { origen: 'nube', baseMeta: oneDrive._ultimaDescarga });
+        window._ultimoErrorNube = null; // 26.3: descarga buena, error viejo fuera
         if (window.SyncSeguro && window.SyncSeguro.hayPendientes() && !window.SyncSeguro.journalTieneBorradoTotal() && typeof window.guardarUniversal === 'function') {
             window.guardarUniversal(undefined, { skipEmit: true }).catch(() => {});
         }
         return true;
     } catch (error) {
+        // 26.3: descarga fallida no pisa el estado bueno (procesarLibroLeido
+        // no confirmó nada) y la pastilla deja de decir verde hasta
+        // volver a comprobar OneDrive de verdad.
+        window._ultimoErrorNube = String((error && error.message) || error).slice(0, 300);
+        if (window.AppState) window.AppState.actualizarSemaforo('amarillo');
         throw error;
     } finally {
         window._descargaNubeEnCurso = false;
@@ -7123,17 +7323,29 @@ const campoFila = (fila, nombres, defecto) => {
 // --- Localizar hojas (sin usar la primera hoja a ciegas) ---
 const nombreHoja = (re) => wb.SheetNames.find(n => re.test(String(n).trim()));
 const hojaExacta = (nombre) => wb.SheetNames.find(n => String(n).trim().toLowerCase() === nombre.toLowerCase());
+// 26.3 (error 19): entre hojas parecidas («Cartera» frente a
+// «Cartera vieja», «Configuracion copia»…) gana la que no parece
+// copia antigua; la exacta siempre manda sobre todas.
+const elegirHoja = (re, excluir) => {
+    const candidatas = wb.SheetNames.filter(n =>
+        re.test(String(n).trim()) && !(excluir && excluir.test(String(n).trim())));
+    if (!candidatas.length) return undefined;
+    const esCopia = (n) => /vieja|viejo|antigua|antiguo|copia|backup|respaldo|\bold\b|\(\d+\)/i.test(String(n));
+    const buenas = candidatas.filter(n => !esCopia(n));
+    const pool = buenas.length ? buenas : candidatas;
+    return pool.slice().sort((a, b) => String(a).length - String(b).length)[0];
+};
 // v2: la hoja exacta manda sobre una copia («Configuracion copia», «fijos antiguos»…)
-const wsConfigName = hojaExacta('Configuracion') || nombreHoja(/CONFIG/i);
-const wsRecName = hojaExacta('fijos') || nombreHoja(/RECURRENTE|FIJO/i);
-const wsHistCarteraName = hojaExacta('Historico_Cartera') || nombreHoja(/HISTORICO.*CARTERA|CARTERA.*HISTORICO/i);
+const wsConfigName = hojaExacta('Configuracion') || elegirHoja(/CONFIG/i);
+const wsRecName = hojaExacta('fijos') || elegirHoja(/RECURRENTE|FIJO/i);
+const wsHistCarteraName = hojaExacta('Historico_Cartera') || elegirHoja(/HISTORICO.*CARTERA|CARTERA.*HISTORICO/i);
 // Tolerante: «Cartera», «Cartera (1)», «Mi Cartera»… cualquier hoja que
 // contenga CARTERA y no sea la de histórico. Antes era /^CARTERA$/i y
 // una hoja renombrada hacía leer la cartera como vacía.
-const wsCarteraName = hojaExacta('Cartera') || wb.SheetNames.find(n =>
-    /CARTERA/i.test(String(n).trim()) && !/HISTORICO|HISTÓRICO/i.test(String(n).trim()) && n !== wsHistCarteraName); // 26.1
+const wsCarteraName = hojaExacta('Cartera') ||
+    elegirHoja(/CARTERA/i, /HISTORICO|HISTÓRICO/i); // 26.3: «Cartera vieja» no gana
 const wsMetaName = nombreHoja(/^_meta$/i);
-let wsMovsName = hojaExacta('Movimientos') || nombreHoja(/MOVIMIENTO/i);
+let wsMovsName = hojaExacta('Movimientos') || elegirHoja(/MOVIMIENTO/i);
 const conocidas = new Set([wsConfigName, wsRecName, wsCarteraName, wsHistCarteraName, wsMetaName, wsMovsName].filter(Boolean));
 informe.hojasDesconocidas = wb.SheetNames.filter(n => !conocidas.has(n));
 const filasDe = (nombre) => nombre ? XLSX.utils.sheet_to_json(wb.Sheets[nombre], { defval: "" }) : [];
@@ -7193,7 +7405,20 @@ if (!cabMovs.some(c => c.includes('CUENTA')) || !cabMovs.some(c => c.includes('I
 // fila nueva sale con el extra en blanco y el extra de una fila
 // borrada desaparece con ella.
 const _codExtra = (v) => v instanceof Date ? { __aidanaiFecha: v.toISOString() } : (v == null ? '' : v);
-const extrasCapturados = { version: 1, columnas: {}, hojasAjenas: [], metaExtra: { cabeceras: [], filas: [], valoresConocidas: {} } };
+const extrasCapturados = { version: 1, columnas: {}, hojasAjenas: [], metaExtra: { cabeceras: [], filas: [], valoresConocidas: {} },
+    // 26.3 (error 19): filas que la app no entiende (inválidas o ID
+    // duplicado) se guardan tal cual y se reescriben al guardar, en
+    // vez de desaparecer del Excel. Valores sí; fórmulas/formatos no.
+    filasInvalidas: {} };
+const _guardarFilaInvalida = (canonica, nombreHojaReal, fila) => {
+    if (!nombreHojaReal || !fila) return;
+    const bloque = extrasCapturados.filasInvalidas[canonica] ||
+        (extrasCapturados.filasInvalidas[canonica] = { cabeceras: cabecerasDe(nombreHojaReal), filas: [] });
+    bloque.filas.push(bloque.cabeceras.map(cab => {
+        const clave = Object.keys(fila).find(k => String(k).trim() === cab) || cab;
+        return _codExtra(fila[clave]);
+    }));
+};
 const _hojasExtras = [
     ['Movimientos', wsMovsName, ['ID','FECHA','CUENTA','CONCEPTO','IMPORTE','DESCRIPCION','DESCRIPCIÓN','DETALLE','BENEFICIARIO','TIPO']],
     ['Configuracion', wsConfigName, ['CUENTA','CUENTAS','TIPO','CATEGORIA','CATEGORÍA','ES_INVERSION','INVERSION','INVERSIÓN','CONCEPTO','BENEFICIARIO','SEC_PIN_HASH']],
@@ -7324,7 +7549,7 @@ if (wsRecName) {
         const rawImporteFijo = campoFila(r, ['IMPORTE'], ''); // 26.1
         if ((!limpiar(fijo.cuenta) && !limpiar(fijo.concepto)) ||
             !FM.parseFecha(fijo.fechaProx, null) || !importeEsValido(rawImporteFijo)) {
-            informe.invalidas++; return;
+            informe.invalidas++; _guardarFilaInvalida('fijos', wsRecName, r); return; // 26.3: se conserva
         }
         const rawIdFijo = campoFila(r, ['ID'], ''); // 26.1
         if (rawIdFijo === '' || rawIdFijo == null) {
@@ -7338,7 +7563,7 @@ if (wsRecName) {
         } else {
             fijo.id = String(rawIdFijo);
         }
-        if (idsFijos.has(fijo.id)) { informe.duplicados++; return; }
+        if (idsFijos.has(fijo.id)) { informe.duplicados++; _guardarFilaInvalida('fijos', wsRecName, r); return; } // 26.3
         idsFijos.add(fijo.id);
         extrasCapturados.columnas.fijos.porClave[String(fijo.id)] =
             _valoresExtra(wsRecName, r, extrasCapturados.columnas.fijos); // v26
@@ -7360,6 +7585,7 @@ datosRaw.forEach(fila => {
     const rawImporte = campoFila(fila, ['IMPORTE'], ''); // 26.1
     if (!cuentaLimpia || cuentaLimpia === 'DESCONOCIDA' || !fechaObj || !importeEsValido(rawImporte)) {
         informe.invalidas++;
+        _guardarFilaInvalida('Movimientos', wsMovsName, fila); // 26.3: se conserva tal cual
         return;
     }
     let id = campoFila(fila, ['ID'], ''); // 26.1
@@ -7372,7 +7598,7 @@ datosRaw.forEach(fila => {
         id = window.SyncSeguro.idDeterminista(partes, ocurrenciasSinId[claveOcurrencia]);
     }
     id = String(id);
-    if (idsVistos.has(id)) { informe.duplicados++; return; }
+    if (idsVistos.has(id)) { informe.duplicados++; _guardarFilaInvalida('Movimientos', wsMovsName, fila); return; } // 26.3
     idsVistos.add(id);
     extrasCapturados.columnas.Movimientos.porClave[id] =
         _valoresExtra(wsMovsName, fila, extrasCapturados.columnas.Movimientos); // v26
@@ -7425,7 +7651,7 @@ if (wsCarteraName) {
     filasDe(wsCarteraName).forEach(r => {
         if (esFilaVacia(r)) return;
         const pos = FM.cartera.desdeFila(r);
-        if (!pos.ticker && !pos.nombre) { informe.invalidas++; return; }
+        if (!pos.ticker && !pos.nombre) { informe.invalidas++; _guardarFilaInvalida('Cartera', wsCarteraName, r); return; } // 26.3
         const rawIdPos = campoFila(r, ['ID'], ''); // 26.1
         if (rawIdPos === '' || rawIdPos == null) {
             informe.sinId++;
@@ -7437,7 +7663,7 @@ if (wsCarteraName) {
         } else {
             pos.id = String(rawIdPos);
         }
-        if (idsCartera.has(pos.id)) { informe.duplicados++; return; }
+        if (idsCartera.has(pos.id)) { informe.duplicados++; _guardarFilaInvalida('Cartera', wsCarteraName, r); return; } // 26.3
         idsCartera.add(pos.id);
         extrasCapturados.columnas.Cartera.porClave[String(pos.id)] =
             _valoresExtra(wsCarteraName, r, extrasCapturados.columnas.Cartera); // v26
@@ -7450,9 +7676,9 @@ if (wsHistCarteraName) {
         if (esFilaVacia(r)) return;
         const fechaRaw = campoFila(r, ['FECHA'], ''); // 26.1
         const fechaHist = FM.parseFecha(fechaRaw, null);
-        if (!fechaHist) { informe.invalidas++; return; }
+        if (!fechaHist) { informe.invalidas++; _guardarFilaInvalida('Historico_Cartera', wsHistCarteraName, r); return; } // 26.3
         const diaHist = FM.fechaISO(fechaHist);
-        if (diasHistorico.has(diaHist)) { informe.duplicados++; return; }
+        if (diasHistorico.has(diaHist)) { informe.duplicados++; _guardarFilaInvalida('Historico_Cartera', wsHistCarteraName, r); return; } // 26.3
         diasHistorico.add(diaHist);
         extrasCapturados.columnas.Historico_Cartera.porClave[diaHist] =
             _valoresExtra(wsHistCarteraName, r, extrasCapturados.columnas.Historico_Cartera); // v26
@@ -7492,8 +7718,10 @@ estado.config.beneficiarios = [...new Set(estado.config.beneficiarios)].sort();
 // (tumbas, deletes del journal, marca de vaciado) que explican la
 // caída no disparan falso bloqueo.
 const problemas = [];
-if (informe.invalidas) problemas.push(informe.invalidas + ' fila(s) inválida(s) que se excluirían y se perderían del Excel al guardar');
-if (informe.duplicados) problemas.push(informe.duplicados + ' ID(s) duplicado(s) (se conserva la primera fila)');
+// 26.3 (error 19): inválidas/duplicadas ya no se pierden ni bloquean:
+// quedan conservadas tal cual en su hoja al guardar (filasInvalidas)
+// y se avisa abajo sin alarma. Los problemas que sí paran la carga
+// son las caídas anti-vaciado de más abajo.
 if (!_esConflicto) {
     const SS262 = window.SyncSeguro;
     const ops262 = SS262 ? SS262.leerJournal().ops : [];
@@ -7577,6 +7805,10 @@ if (problemas.length) {
         '⚠️'
     );
     if (!aceptar) throw new Error('Importación cancelada. No se ha cambiado ningún dato.');
+}
+if ((informe.invalidas || informe.duplicados) && !_silencioso && typeof notify === 'function') {
+    notify('ℹ️ Tu Excel trae ' + (informe.invalidas + informe.duplicados) +
+        ' fila(s) que la app no entiende o con ID repetido. No se han borrado: quedan guardadas tal cual en su hoja. Si las corriges en el Excel, la app las leerá.', 'info'); // 26.3
 }
 if (avisosHojasAusentes.length && !_silencioso && typeof notify === 'function') {
     notify('🛡️ ' + avisosHojasAusentes.join(' · ') + '. Al guardar se volverá a escribir la hoja.', 'warning');
@@ -9164,6 +9396,30 @@ window._construirPayloadExcel = function(datosMovs) {
         }
     };
 
+    // 26.3 (error 19): filas inválidas/duplicadas conservadas: se
+    // reescriben al final de su hoja, en sus columnas originales
+    // (si una columna ya no existe en la hoja, se añade).
+    const _anadirFilasInvalidas = (aoa, canonica) => {
+        const bloque = _extras && _extras.filasInvalidas && _extras.filasInvalidas[canonica];
+        if (!bloque || !Array.isArray(bloque.filas) || !bloque.filas.length) return;
+        const norm = (t) => String(t || '').trim().toUpperCase()
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const indicePorCabecera = bloque.cabeceras.map(cab => {
+            let idx = aoa[0].findIndex(c => norm(c) === norm(cab));
+            if (idx === -1) {
+                idx = aoa[0].length;
+                aoa[0].push(cab);
+                for (let i = 1; i < aoa.length; i++) aoa[i].push('');
+            }
+            return idx;
+        });
+        bloque.filas.forEach(fila => {
+            const salida = new Array(aoa[0].length).fill('');
+            indicePorCabecera.forEach((idx, c) => { salida[idx] = _decExtra(fila[c]); });
+            aoa.push(salida);
+        });
+    };
+
     // Hoja 1: Movimientos
     const aoaMovs = [["Id", "Fecha", "Cuenta", "Concepto", "Importe", "Descripcion", "Beneficiario", "Tipo"]];
     for (let i = 0; i < datosMovs.length; i++) {
@@ -9181,6 +9437,7 @@ window._construirPayloadExcel = function(datosMovs) {
         ]);
     }
     _anadirExtras(aoaMovs, 'Movimientos', datosMovs.map(d => String(d.id))); // v26
+    _anadirFilasInvalidas(aoaMovs, 'Movimientos'); // 26.3
     sheets.push({ name: "Movimientos", aoa: aoaMovs, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
     // Hoja 2: Configuracion (excluye cuentas sintéticas de cálculo para no resucitar cuentas borradas)
@@ -9225,6 +9482,7 @@ window._construirPayloadExcel = function(datosMovs) {
         ]);
     }
     _anadirExtras(aoaRec, 'fijos', listaRec.map(r => String(r.id))); // v26
+    _anadirFilasInvalidas(aoaRec, 'fijos'); // 26.3
     sheets.push({ name: "fijos", aoa: aoaRec, dateCols: [1], dateFmt: "dd/mm/yyyy" });
 
     // Hoja 4: Cartera
@@ -9242,6 +9500,7 @@ window._construirPayloadExcel = function(datosMovs) {
             ]);
         }
         _anadirExtras(aoaCartera, 'Cartera', idsCarteraPayload); // v26
+        _anadirFilasInvalidas(aoaCartera, 'Cartera'); // 26.3
         sheets.push({ name: "Cartera", aoa: aoaCartera });
     }
 
@@ -9261,6 +9520,7 @@ window._construirPayloadExcel = function(datosMovs) {
         }
         _anadirExtras(aoaHist, 'Historico_Cartera', listaHist.map(h =>
             FM.fechaISO(h.fecha instanceof Date ? h.fecha : new Date(h.ts)))); // v26: por fecha
+        _anadirFilasInvalidas(aoaHist, 'Historico_Cartera'); // 26.3
         sheets.push({ name: "Historico_Cartera", aoa: aoaHist, dateCols: [0], dateFmt: "dd/mm/yyyy" });
     }
 
@@ -9363,6 +9623,18 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
             try { window.SyncSeguro.actualizarJournalDesdeEstado(); } catch (e) { /* el guardado decide abajo */ }
         }
         try { await window._arranqueNubePromise; } catch (e) { /* el guardado decide abajo */ }
+    }
+    // 26.3 (errores 8-10): mutex descarga↔guardado. Si una descarga
+    // manual está en curso, el guardado espera a que termine (con las
+    // operaciones ya en el journal) en vez de entrelazarse y mover la
+    // base bajo la foto. La descarga, a su vez, ya se negaba a empezar
+    // con un guardado en curso (cargarDesdeNube).
+    if (window._descargaNubeEnCurso && !window._sincronizandoArranque) {
+        if (window.SyncSeguro) { try { window.SyncSeguro.actualizarJournalDesdeEstado(); } catch (e) {} }
+        const _esperaDesde = Date.now();
+        while (window._descargaNubeEnCurso && Date.now() - _esperaDesde < 90000) {
+            await new Promise(r => setTimeout(r, 300));
+        }
     }
     const CLEAN = (txt) => String(txt || "").toUpperCase().trim();
     const FM = window.FinanceModel;
@@ -9709,9 +9981,10 @@ window.guardarUniversal = async function(nuevasFilas, opts) {
                 window._configModificadaLocal = window.SyncSeguro.cambiosDesdeBase().config;
             }
             // 26.2: las tumbas NO se limpian al guardar; caducan a
-            // los 7 días y mientras tanto impiden que otro
+            // los 30 días (26.3) y mientras tanto impiden que otro
             // dispositivo resucite lo borrado a mano.
             window._abiertoSinConexion = false;
+            try { localStorage.removeItem('aidanai_pin_pendiente:cuentas'); } catch(e) {} // 26.3: PIN ya subió
             window._syncEstado = { tipo: 'onedrive', hora: new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}) }; // v21: solo tras subida confirmada
             if (window.AppState) window.AppState.actualizarSemaforo(
                 window.SyncSeguro && window.SyncSeguro.hayPendientes() ? 'amarillo' : 'verde');
@@ -10728,63 +11001,95 @@ notify("❌ Error al generar el backup: " + error.message, "error");
 // 🔐 GESTOR DE SEGURIDAD (CONTRASEÑA ROBUSTA)
 // ==========================================
 window.cambiarPinSeguridad = async function() {
+// 26.3 (error 16): cambio de PIN lo más atómico posible entre este
+// móvil, la copia cifrada, la huella, el registro pendiente y el
+// Excel. Orden: verificar → preparar hash nuevo → pasar copia/
+// huella/journal al PIN nuevo → confirmar el hash local → subir.
+// Si algo falla antes de confirmar, se vuelve atrás y sigue valiendo
+// el PIN anterior en todo. Si la subida al Excel falla, el PIN nuevo
+// vale en este móvil, queda marcador de «pendiente de subir» (se ve
+// en el Centro de sincronización) y el cambio viaja en el journal:
+// en otro móvil seguirá el anterior hasta que suba. No cambiar el
+// PIN en dos móviles a la vez.
 const oldInput     = document.getElementById('sec-old-pin');
 const newInput     = document.getElementById('sec-new-pin');
 const confirmInput = document.getElementById('sec-confirm-pin');
 const oldVal     = oldInput     ? oldInput.value.trim()     : '';
-const newVal     = newInput     ? newInput.value.trim()     : '';   // FIX 7: trim() para evitar bloqueo por espacio accidental
-const confirmVal = confirmInput ? confirmInput.value.trim() : '';   // FIX 7: ídem
-// 1. Verificar contraseña actual. En estado virgen (sin PIN configurado)
-// no hay PIN actual que verificar: se crea el primero directamente.
+const newVal     = newInput     ? newInput.value.trim()     : '';
+const confirmVal = confirmInput ? confirmInput.value.trim() : '';
 const esPrimerPin = PinSecurity.esVirgen();
 notify(esPrimerPin ? '🔄 Creando tu PIN...' : '🔄 Verificando PIN actual...', 'loading');
 const correcta = esPrimerPin ? true : await PinSecurity.verificar(oldVal);
 if (!correcta) {
-notify('❌ El PIN actual no es correcto', 'error');
-if (navigator.vibrate) navigator.vibrate([50, 50, 50]);
-if (oldInput) oldInput.focus();
-return;
+    notify('❌ El PIN actual no es correcto', 'error');
+    if (navigator.vibrate) navigator.vibrate([50, 50, 50]);
+    if (oldInput) oldInput.focus();
+    return;
 }
-// 2. Longitud y tipo (EXACTAMENTE 4 NÚMEROS)
 if (!/^\d{4}$/.test(newVal)) {
-notify('⚠️ El nuevo PIN debe tener exactamente 4 números', 'warning');
-if (newInput) newInput.focus();
-return;
+    notify('⚠️ El nuevo PIN debe tener exactamente 4 números', 'warning');
+    if (newInput) newInput.focus();
+    return;
 }
-// 3. Confirmación
 if (newVal !== confirmVal) {
-notify('⚠️ Los PINs no coinciden', 'warning');
-if (confirmInput) confirmInput.focus();
-return;
+    notify('⚠️ Los PINs no coinciden', 'warning');
+    if (confirmInput) confirmInput.focus();
+    return;
 }
-// 4. Guardar hash PBKDF2 (skipSave evita una doble subida a OneDrive; se sube abajo una sola vez)
 notify('🔒 Actualizando PIN...', 'loading');
-await PinSecurity.guardarNuevo(newVal, { skipSave: true });
-// 5. Actualizar sesión activa
-PinSecurity.setSession(newVal);
-// v25: si la huella estaba activada en este móvil, pasa al PIN nuevo
-try { if (window.Huella) await window.Huella.trasCambioPin(newVal); } catch (e) {}
-// 6. v23: la copia cifrada del móvil pasa a abrirse con el PIN nuevo
+const hashAnterior = (() => { try { return localStorage.getItem(window.Cuentas262.CLAVES.pin) || ''; } catch(e) { return ''; } })();
+let copiaPasada = false, huellaPasada = false, journalPasado = false;
 try {
-localStorage.removeItem('DATA_ENCRIPTADA');
-if (window.CopiaLocal) await window.CopiaLocal.reenvolverConPin(newVal, esPrimerPin ? '' : oldVal);
+    // 1. Preparar el hash nuevo sin confirmar nada todavía.
+    const hashNuevo = await PinSecurity.nuevoHash(newVal);
+    // 2. Pasar copia cifrada, huella y journal al PIN nuevo.
+    if (window.CopiaLocal) {
+        await window.CopiaLocal.reenvolverConPin(newVal, esPrimerPin ? '' : oldVal);
+        copiaPasada = true;
+    }
+    if (window.Huella) { await window.Huella.trasCambioPin(newVal); huellaPasada = true; }
+    if (window.SyncSeguro && window.SyncSeguro.reCifrarConPin) {
+        await window.SyncSeguro.reCifrarConPin(newVal);
+        journalPasado = true;
+    }
+    // 3. Confirmar: hash local + sesión. Desde aquí manda el nuevo.
+    try { localStorage.setItem(window.Cuentas262.CLAVES.pin, hashNuevo); }
+    catch (e) { throw new Error('No se pudo guardar el PIN en este móvil'); }
+    PinSecurity.setSession(newVal);
+    try { localStorage.removeItem('DATA_ENCRIPTADA'); } catch(e) {}
+    // 4. Marcador de pendiente hasta confirmar la subida al Excel.
+    try { localStorage.setItem('aidanai_pin_pendiente:cuentas',
+        JSON.stringify({ desde: Date.now() })); } catch(e) {}
+    if (oldInput) oldInput.value = '';
+    if (newInput) newInput.value = '';
+    if (confirmInput) confirmInput.value = '';
+    // El journal recoge el cambio de configuración (hash) como pendiente.
+    if (window.SyncSeguro) { try { window.SyncSeguro.actualizarJournalDesdeEstado(); } catch(e) {} }
+    let _okPin = true;
+    if (window.modoNube) {
+        _okPin = (typeof guardarUniversal === 'function') ? await guardarUniversal() : false;
+    }
+    if (_okPin) { try { localStorage.removeItem('aidanai_pin_pendiente:cuentas'); } catch(e) {} }
+    notify(_okPin ? '✅ PIN actualizado con éxito y guardado en OneDrive'
+        : '⚠️ PIN nuevo activo en este móvil, pendiente de subir a OneDrive. En otro móvil seguirá el anterior hasta que suba; míralo en el Centro de sincronización (toca la pastilla).',
+        _okPin ? 'success' : 'warning');
 } catch (e) {
-    window.AppLog && AppLog.warn('cambiarPin:copiaLocal', e);
-    notify('⚠️ PIN cambiado, pero la copia del móvil sigue con el PIN anterior. Haz una copia nueva en Ajustes > Copia en el móvil.', 'warning');
+    // Marcha atrás: sigue valiendo el PIN anterior en todo.
+    window.AppLog && AppLog.warn('cambiarPin:rollback', e);
+    try { if (journalPasado && window.SyncSeguro && window.SyncSeguro.reCifrarConPin && oldVal)
+        await window.SyncSeguro.reCifrarConPin(oldVal); } catch(_e) {}
+    try { if (huellaPasada && window.Huella && oldVal)
+        await window.Huella.trasCambioPin(oldVal); } catch(_e) {}
+    try { if (copiaPasada && window.CopiaLocal && oldVal)
+        await window.CopiaLocal.reenvolverConPin(oldVal, newVal); } catch(_e) {}
+    try {
+        if (hashAnterior) localStorage.setItem(window.Cuentas262.CLAVES.pin, hashAnterior);
+        localStorage.removeItem('aidanai_pin_pendiente:cuentas');
+    } catch(_e) {}
+    if (oldVal) PinSecurity.setSession(oldVal);
+    notify('❌ No se ha cambiado el PIN: sigue valiendo el de siempre. (' +
+        String((e && e.message) || e).slice(0, 120) + ')', 'error');
 }
-// 7. Limpiar campos
-if (oldInput) oldInput.value = '';
-if (newInput) newInput.value = '';
-if (confirmInput) confirmInput.value = '';
-// 8. Subir las nuevas llaves a la nube inmediatamente y solo
-// anunciar éxito completo si la subida se confirmó.
-let _okPin = true;
-if (window.modoNube) {
-    _okPin = (typeof guardarUniversal === 'function') ? await guardarUniversal() : false;
-}
-notify(_okPin ? '✅ PIN actualizado con éxito'
-    : '⚠️ PIN cambiado en este dispositivo, pendiente de subir a la nube',
-    _okPin ? 'success' : 'warning');
 };
 // --- CONTROL DEL SEMÁFORO Y SEGURIDAD (V. DEFINITIVA UNIFICADA) ---
 // Acepta AMBOS conjuntos de aliases: {ok, cargando, error} y {verde, naranja, rojo, local}
@@ -10932,6 +11237,87 @@ htmlFinal += `
 `;
 });
 htmlFinal += `</section>`;
+// ── 26.3 · Próximos 12 meses y previsión de saldo ──
+try {
+    const _hoy263 = new Date(); _hoy263.setHours(0, 0, 0, 0);
+    const _fin263 = new Date(_hoy263.getFullYear(), _hoy263.getMonth() + 12, 1);
+    const _meses263 = [];
+    for (let i = 0; i < 12; i++) {
+        const d = new Date(_hoy263.getFullYear(), _hoy263.getMonth() + i, 1);
+        _meses263.push({ anio: d.getFullYear(), mes: d.getMonth(), entra: 0, sale: 0, eventos: [] });
+    }
+    listaCompleta.forEach(r => {
+        let fecha = window.FinanceModel.parseFecha(r.fechaProx, null);
+        if (!fecha) return;
+        fecha = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate());
+        const importe = window.FinanceModel.parseMoney(r.importe);
+        const esTrasp = String(r.tipoRegla || '').toLowerCase() === 'traspaso';
+        let vueltas = 0;
+        while (fecha < _fin263 && vueltas < 400) {
+            vueltas++;
+            const idx = (fecha.getFullYear() - _hoy263.getFullYear()) * 12 +
+                (fecha.getMonth() - _hoy263.getMonth());
+            if (idx >= 0 && idx < 12) {
+                const m = _meses263[idx];
+                if (!esTrasp) { if (importe >= 0) m.entra += importe; else m.sale += -importe; }
+                m.eventos.push({ dia: fecha.getDate(), concepto: r.concepto || 'Fijo',
+                    importe: importe, esTrasp: esTrasp, cuenta: r.cuenta || '' });
+            }
+            const siguiente = window.FinanceModel.parseFecha(
+                calcularSiguienteFecha(window.FinanceModel.fechaISO(fecha),
+                    r.frecuencia, r.diasSemana, r.diaAncla), null);
+            if (!siguiente || siguiente <= fecha) break; // sin avance, no girar
+            fecha = new Date(siguiente.getFullYear(), siguiente.getMonth(), siguiente.getDate());
+        }
+    });
+    // Saldo de partida: suma de saldos de cuentas hoy.
+    let _saldo263 = 0;
+    Object.values(window.mapaCuentas || {}).forEach(info => {
+        if (info && typeof info.saldoActual === 'number') _saldo263 += info.saldoActual;
+    });
+    const _eur263 = (v) => new Intl.NumberFormat('es-ES',
+        { style: 'currency', currency: 'EUR' }).format(v);
+    const _nombresMes263 = ['enero','febrero','marzo','abril','mayo','junio',
+        'julio','agosto','septiembre','octubre','noviembre','diciembre'];
+    let _html263 = '<section style="padding:0 0 110px;" aria-label="Próximos 12 meses de fijos">' +
+        '<h3 style="color:#fff;font-size:16px;margin:18px 0 4px;">📅 Próximos 12 meses</h3>' +
+        '<p style="color:#aaa;font-size:13px;margin:0 0 10px;">Lo que entrará y saldrá por tus fijos, ' +
+        'y cómo quedaría el saldo total de tus cuentas si solo hubiera estos movimientos. ' +
+        'Saldo de partida hoy: <strong style="color:#fff;">' + _eur263(_saldo263) + '</strong>. ' +
+        'Los traspasos entre tus cuentas no cambian el total.</p>';
+    _meses263.forEach(m => {
+        const neto = m.entra - m.sale;
+        _saldo263 += neto;
+        m.eventos.sort((a, b) => a.dia - b.dia);
+        _html263 += '<div style="background:#000;border:1px solid rgba(255,255,255,.14);border-radius:12px;' +
+            'padding:12px;margin:0 0 10px;">' +
+            '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+            '<strong style="color:#fff;font-size:13px;text-transform:capitalize;">' +
+            _nombresMes263[m.mes] + ' ' + m.anio + '</strong>' +
+            '<span style="font-size:13px;font-weight:800;color:' + (_saldo263 < 0 ? '#FF2E4D' : '#39FF14') + ';">' +
+            'saldo previsto ' + _eur263(_saldo263) + '</span></div>' +
+            '<div style="font-size:13px;color:#ccc;margin-top:4px;">' +
+            '<span style="color:#39FF14;">entra ' + _eur263(m.entra) + '</span> · ' +
+            '<span style="color:#FF2E4D;">sale ' + _eur263(m.sale) + '</span> · neto ' +
+            '<strong style="color:' + (neto < 0 ? '#FF2E4D' : '#39FF14') + ';">' +
+            (neto >= 0 ? '+' : '') + _eur263(neto) + '</strong></div>';
+        if (m.eventos.length) {
+            _html263 += '<ul style="margin:8px 0 0;padding-left:18px;color:#ddd;font-size:13px;line-height:1.7;">' +
+                m.eventos.map(ev => '<li>día ' + ev.dia + ' · ' +
+                    Security.escapeHTML(ev.concepto) + ' · ' +
+                    (ev.esTrasp ? 'traspaso ' : '') + _eur263(ev.importe) +
+                    (ev.cuenta ? ' · ' + Security.escapeHTML(ev.cuenta) : '') + '</li>').join('') +
+                '</ul>';
+        } else {
+            _html263 += '<div style="color:#888;font-size:13px;margin-top:6px;">Sin fijos este mes.</div>';
+        }
+        _html263 += '</div>';
+    });
+    _html263 += '</section>';
+    htmlFinal += _html263;
+} catch (e263) {
+    if (window.AppLog) window.AppLog.warn('fijos12meses', e263);
+}
 contenedor.innerHTML = htmlFinal;
 };
 // Función auxiliar para borrar
@@ -11022,12 +11408,15 @@ diaAncla = Math.min(31, Math.max(0, Number(diaAncla) || 0));
 let fecha = window.FinanceModel.parseFecha(fechaActual, null);
 // Ajuste de seguridad para fechas mal formadas
 if (!fecha || isNaN(fecha.getTime())) return fechaActual;
-if (frecuencia === 'Mensual') {
+if (frecuencia === 'Mensual' || frecuencia === 'Trimestral' || frecuencia === 'Semestral') {
 // v22: el día ancla (31) se recuerda aunque febrero recorte a 28,
 // para volver al 31 en marzo en vez de quedarse en 28 para siempre.
+// 26.3: trimestral (+3 meses) y semestral (+6) avanzan igual; antes
+// la fecha no se movía y el fijo se quedaba atascado en el pasado.
+const mesesAvance = frecuencia === 'Trimestral' ? 3 : (frecuencia === 'Semestral' ? 6 : 1);
 const diaOriginal = Number(diaAncla) || fecha.getDate();
 fecha.setDate(1);
-fecha.setMonth(fecha.getMonth() + 1);
+fecha.setMonth(fecha.getMonth() + mesesAvance);
 const maxDiaMes = new Date(fecha.getFullYear(), fecha.getMonth() + 1, 0).getDate();
 fecha.setDate(Math.min(diaOriginal, maxDiaMes));
 }
@@ -11703,20 +12092,16 @@ setTimeout(() => focused.scrollIntoView({ behavior: 'smooth', block: 'center' })
 // Añadimos un estado al historial para interceptar el botón atrás
 history.pushState({ aidanai: true }, '');
 window.addEventListener('popstate', e => {
-    const manualModal = document.getElementById('modal-manual');
-    const calcModal = document.getElementById('calc-modal'); // Declaración explícita defensiva
-    
-    if (calcModal && calcModal.style.display === 'flex') {
-        calcModal.style.display = 'none';
-        history.pushState({ aidanai: true }, '');
+    // 26.3 (error 24): atrás cierra el modal superior, uno a uno.
+    const ayuda = document.getElementById('cta-help-overlay');
+    if (ayuda && ayuda.classList.contains('cta-help--open')) return; // la ayuda se cierra sola
+    if (typeof window._cerrarModalSuperior263 === 'function' &&
+        window._cerrarModalSuperior263()) {
+        history.pushState({ aidanai: true }, ''); // seguir dentro, listo para el siguiente atrás
         return;
     }
-    if (manualModal && manualModal.classList.contains('active')) {
-        if (typeof cerrarModal === 'function') cerrarModal();
-        history.pushState({ aidanai: true }, '');
-        return;
-    }
-    history.pushState({ aidanai: true }, '');
+    // Sin modal: comportamiento normal (este atrás ya consumió el
+    // estado centinela; el siguiente atrás sale de la app).
 });
 // ─────────────────────────────────────────────────────────────
 // 9. DETECCIÓN: ¿Estamos corriendo como app instalada?
@@ -11894,6 +12279,7 @@ window.Huella = (() => {
             PinSecurity.setSession(pin); // así la copia cifrada v23 se abre igual que con PIN
             window._pinIntentosFallidos = 0; window._pinBloqueadoHasta = 0;
             await window.desbloquearApp(); // 26.2: journal descifrado antes de seguir
+            if (window._esRebloqueo263) { window._esRebloqueo263 = false; return; } // 26.3: rebloqueo, misma pantalla
             if (window.UserConfigManager) { window.UserConfigManager.aplicar(); window.UserConfigManager.iniciar(); }
         } catch (e) {
             _msg('Huella no reconocida o cancelada. Introduce tu PIN.', '#ff5252');
@@ -11999,7 +12385,8 @@ window.verificarPinCriptografico = async function() {
     if (esCorrecto) {
         // 1. Desbloqueamos la aplicación de forma nativa
         await window.desbloquearApp(); // 26.2: journal descifrado antes de seguir
-        
+        if (window._esRebloqueo263) { window._esRebloqueo263 = false; return; } // 26.3: misma pantalla, mismos pendientes
+
         // 📌 NUEVO: INTERCEPTOR DE AJUSTES EN EL ARRANQUE SEGURO
         if (window.UserConfigManager) {
             window.UserConfigManager.aplicar();  // Oculta/Muestra las tarjetas y gráficos del perfil activo
@@ -12061,7 +12448,9 @@ window.desbloquearApp = async function() {
     if (window.Huella) window.Huella.refrescarUI(); // v25: tarjeta huella en Ajustes
 
     // ---> 🚀 ARRANCAMOS EL EFECTO DE NÚMEROS MIENTRAS CARGA <---
-    if (typeof window.iniciarAnimacionCargaNumeros === 'function') {
+    // 26.3: al volver de un rebloqueo no se repite la animación ni se
+    // recarga nada: el estado (y los pendientes) sigue como estaba.
+    if (!window._esRebloqueo263 && typeof window.iniciarAnimacionCargaNumeros === 'function') {
         window.iniciarAnimacionCargaNumeros();
     }
 
@@ -13199,6 +13588,37 @@ window.actualizarChivatoFiltros = function() {
 // 📈 MOTOR CARTERA DE INVERSIONES — MÓDULOS 1-4 COMPLETOS
 // ============================================================
 window.ordenCartera = window.ordenCartera || 'valor';
+// 26.3 (error 21): punto de histórico de hoy, también con valor 0
+// si antes había cartera (vendido todo): la evolución no se queda
+// congelada en el último valor con dinero. Si nunca hubo cartera ni
+// histórico, no se inventa un punto.
+window._registrarHistoricoCartera263 = function(valor, coste, ambito) {
+    window.historicoCartera = window.historicoCartera || [];
+    if (!window.historicoCartera.length && !(valor > 0)) return false;
+    const hoy = new Date();
+    const hoyStr = window.FinanceModel.fechaISO(hoy);
+    const ult = window.historicoCartera[window.historicoCartera.length - 1];
+    const ultStr = ult ? window.FinanceModel.fechaISO(new Date(ult.ts)) : null;
+    let cambio = false;
+    if (ultStr !== hoyStr) {
+        window.historicoCartera.push(Object.assign(
+            { fecha: hoy, ts: hoy.getTime(), valor: valor || 0, coste: coste || 0 }, ambito || {}));
+        cambio = true;
+    } else if (ult) {
+        if (Math.round((ult.valor || 0) * 100) !== Math.round((valor || 0) * 100) ||
+            Math.round((ult.coste || 0) * 100) !== Math.round((coste || 0) * 100)) cambio = true;
+        ult.valor = valor || 0;
+        ult.coste = coste || 0;
+        if (ambito) Object.assign(ult, ambito);
+    }
+    if (cambio && window.SyncSeguro && window.SyncSeguro.base()) {
+        clearTimeout(window._journalHistoricoTimer);
+        window._journalHistoricoTimer = setTimeout(() => {
+            if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado();
+        }, 800);
+    }
+    return cambio;
+};
 window.calcularValoresCartera = function() {
   // Limpiar marcas obsoletas en cuentas que ya no tengan posiciones en cartera
   const limpiarCuentasSinCartera = (costesActivos) => {
@@ -13217,6 +13637,9 @@ window.calcularValoresCartera = function() {
   if (!window.datosCartera || window.datosCartera.length === 0) {
     limpiarCuentasSinCartera({});
     window.resumenCartera = null;
+    // 26.3: vendido todo → el histórico registra hoy en 0.
+    window._registrarHistoricoCartera263(0, 0,
+        { valorD: 0, costeD: 0, valorN: 0, costeN: 0, valorSin: 0, costeSin: 0 });
     if (typeof window.actualizarDashCartera === 'function') window.actualizarDashCartera();
     return;
   }
@@ -13250,6 +13673,8 @@ window.calcularValoresCartera = function() {
 
   if (posicionesFiltradas.length === 0) {
     window.resumenCartera = null;
+    // 26.3: el histórico global se registra igual (también en 0).
+    window._registrarHistoricoCartera263(totalValorGlobal, totalCosteGlobal, ambitoHist);
     if (typeof window.actualizarDashCartera === 'function') window.actualizarDashCartera();
     return;
   }
@@ -13326,10 +13751,12 @@ window.calcularValoresCartera = function() {
   const ultPunto = window.historicoCartera[window.historicoCartera.length - 1];
   const ultFechaStr = ultPunto ? window.FinanceModel.fechaISO(new Date(ultPunto.ts)) : null;
   let historicoCambio = false;
-  if (ultFechaStr !== hoyStr && totalValorGlobal > 0) {
+  // 26.3: sin exigir valor > 0 si ya había histórico (vendido todo = 0).
+  const _registrarHoy = totalValorGlobal > 0 || window.historicoCartera.length > 0;
+  if (ultFechaStr !== hoyStr && _registrarHoy) {
     window.historicoCartera.push({ fecha: hoy, ts: hoy.getTime(), valor: totalValorGlobal, coste: totalCosteGlobal, ...ambitoHist });
     historicoCambio = true;
-  } else if (ultFechaStr === hoyStr && ultPunto && totalValorGlobal > 0) {
+  } else if (ultFechaStr === hoyStr && ultPunto && _registrarHoy) {
     if (Math.round((ultPunto.valor || 0) * 100) !== Math.round(totalValorGlobal * 100) ||
         Math.round((ultPunto.coste || 0) * 100) !== Math.round(totalCosteGlobal * 100)) {
       historicoCambio = true;
@@ -14986,9 +15413,37 @@ window.abrirPantallaSync = function(){
     : est.tipo==='local' ? 'Guardado en archivo local · '+est.hora+' (no en OneDrive)'
     : est.tipo==='descargado' ? 'Datos descargados de OneDrive · '+est.hora
     : 'Todavía no se ha guardado en esta sesión';
-  let filas='';
-  if (!j.ops.length) filas='<p style="color:#aaa;">No hay cambios pendientes. Todo lo que ves está guardado.</p>';
+  // 26.3 · Centro de sincronización: resumen de un vistazo (qué subió,
+  // qué falta, cuántos conflictos), conflictos y pendientes separados
+  // y cada uno con su elección, nunca todo o nada.
+  const nConflictos = j.ops.filter(op => op.estado === 'conflicto').length;
+  const nPendientes = j.ops.length - nConflictos;
+  const pinPendiente263 = (() => { try {
+    return !!localStorage.getItem('aidanai_pin_pendiente:cuentas'); } catch(e) { return false; } })();
+  const resumen263 =
+    '<div style="background:#101418;border:1px solid rgba(0,184,255,.35);border-radius:14px;padding:12px;margin:12px 0;">' +
+    '<div style="font-weight:900;color:#fff;">Resumen</div>' +
+    '<div style="color:#ccc;margin-top:6px;line-height:1.7;font-size:13px;">' +
+    '✅ <strong>Ya subió:</strong> ' + esc(estadoTxt) + '<br>' +
+    (nPendientes ? '⏳ <strong>Falta por subir:</strong> ' + nPendientes + ' cambio(s) de este móvil.<br>' : '') +
+    (nConflictos ? '⚠️ <strong>En conflicto:</strong> ' + nConflictos + ' cambio(s): elige uno a uno abajo, sin prisa.<br>' : '') +
+    (!j.ops.length ? '🎉 <strong>No falta nada:</strong> todo lo que ves está guardado.<br>' : '') +
+    (pinPendiente263 ? '🔐 <strong>PIN nuevo pendiente de subir:</strong> en este móvil ya vale el nuevo; en otro móvil seguirá el anterior hasta que se guarde en OneDrive.<br>' : '') +
+    (window._precioBTCSinGuardar263 ? '⚠️ <strong>Precio BTC nuevo sin guardar</strong> en OneDrive todavía.<br>' : '') +
+    '📄 Archivo: <strong>aidanai-ctas.xlsx</strong> en OneDrive.</div></div>';
+  let filas = resumen263;
+  if (nConflictos) filas += '<h3 style="color:#FF2E4D;margin:14px 0 0;">⚠️ Conflictos: elige uno a uno</h3>' +
+    '<p style="color:#aaa;font-size:13px;margin:4px 0 0;">El mismo dato cambió aquí y en OneDrive. ' +
+    '«Quedarme con mi cambio» guarda lo de este móvil; «Quedarme con OneDrive» deja lo de la nube. ' +
+    'Puedes resolver unos ahora y otros luego: los demás esperan sin romperse.</p>';
+  let _cabPendientesPuesta = false;
   j.ops.forEach((op,idx)=>{
+    if (op.estado !== 'conflicto' && !_cabPendientesPuesta) {
+      _cabPendientesPuesta = true;
+      filas += '<h3 style="color:#FFD60A;margin:14px 0 0;">⏳ Pendientes de subir</h3>' +
+        '<p style="color:#aaa;font-size:13px;margin:4px 0 0;">Cambios de este móvil que aún no están en OneDrive. ' +
+        'Se suben con «Guardar ahora» o solos al volver la conexión.</p>';
+    }
     const conflicto=op.estado==='conflicto';
     filas+='<div style="background:#141416;border:1px solid '+(conflicto?'#FF2E4D':'rgba(255,255,255,.12)')+';border-radius:14px;padding:12px;margin:10px 0;text-align:left;">'
       +'<div style="font-weight:800;color:#fff;">'+(conflicto?'⚠ En conflicto':'⏳ Pendiente')+' · '+esc(NOMBRES[op.entidad]||op.entidad)+'</div>'
@@ -15001,9 +15456,11 @@ window.abrirPantallaSync = function(){
   });
   const m=document.createElement('div');
   m.id='modal-sync-v21';
+  m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true');
+  m.setAttribute('aria-label','Centro de sincronización');
   m.style.cssText='position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.82);display:flex;align-items:flex-end;justify-content:center;';
   m.innerHTML='<div style="background:#0b0b0d;color:#fff;width:100%;max-width:430px;max-height:88dvh;overflow:auto;border-radius:20px 20px 0 0;padding:18px;box-sizing:border-box;">'
-    +'<div style="display:flex;justify-content:space-between;align-items:center;"><h2 style="margin:0;font-size:19px;">Sincronización</h2>'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;"><h2 style="margin:0;font-size:19px;">Centro de sincronización</h2>'
     +'<button onclick="window.cerrarPantallaSync()" aria-label="Cerrar" style="min-width:44px;min-height:44px;background:transparent;border:none;color:#fff;font-size:20px;cursor:pointer;">✕</button></div>'
     +'<p style="color:#aaa;margin:6px 0 0;">'+esc(estadoTxt)+'</p>'
     +(window._ultimoErrorNube?'<p style="color:#FFD60A;margin:8px 0 0;font-size:13px;word-break:break-word;">Último error de conexión: '+esc(String(window._ultimoErrorNube).slice(0,300))+'</p>'
@@ -15012,6 +15469,10 @@ window.abrirPantallaSync = function(){
       +'<button onclick="window._syncArchivarJournal()" style="display:block;width:100%;min-height:44px;margin-top:10px;border-radius:10px;border:none;background:#FFD60A;color:#000;font-weight:800;cursor:pointer;">Archivarlos en este móvil</button></div>':'')
     +filas
     +'<button onclick="window.cerrarPantallaSync();if(window.guardarUniversal)window.guardarUniversal();" style="width:100%;min-height:48px;border-radius:12px;border:none;background:#39FF14;color:#000;font-weight:900;cursor:pointer;margin-top:8px;">Guardar ahora en OneDrive</button>'
+    +'<button onclick="window.cerrarPantallaSync();if(window.iniciarCargaNube)window.iniciarCargaNube();" style="width:100%;min-height:48px;border-radius:12px;border:none;background:#00B8FF;color:#000;font-weight:900;cursor:pointer;margin-top:8px;">☁️ Conectar / descargar de OneDrive</button>'
+    +'<button onclick="window.abrirPantallaSync();" style="width:100%;min-height:48px;border-radius:12px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;font-weight:800;cursor:pointer;margin-top:8px;">↻ Actualizar esta pantalla</button>'
+    +'<p style="color:#888;font-size:13px;margin:10px 0 0;">Verde ✓ con hora = guardado en OneDrive de verdad. ' +
+    'Amarillo = copia del móvil o cambios pendientes: no se pierde nada, espera a que se ponga verde.</p>'
     +'</div>';
   m.addEventListener('click',(e)=>{if(e.target===m)window.cerrarPantallaSync();});
   document.body.appendChild(m);
@@ -15044,6 +15505,51 @@ window.obtenerPrecioBinance=async function(ticker){
     return window.precioEnBanda(ticker,precio,null)?precio:null;
   }catch(e){return null;}
 };
+/* 26.3 (error 21): salida de la banda anti-absurdos. Si el precio
+   guardado era malo (p. ej. un cero de más a mano), el precio bueno
+   se rechazaba para siempre. Ahora, tras 3 rechazos seguidos con
+   precios parecidos entre sí (±20 %), se acepta el nuevo y se avisa.
+   Un solo precio raro suelto sigue rechazado. */
+window._bandaRechazos263 = function(ticker, precio) {
+  const clave = 'aidanai_banda_rechazos:cuentas';
+  let mapa = {};
+  try { mapa = JSON.parse(localStorage.getItem(clave) || '{}') || {}; } catch(e) {}
+  const prev = mapa[ticker] || { n: 0, precio: 0 };
+  const parecido = prev.precio > 0 && precio > prev.precio * 0.8 && precio < prev.precio * 1.25;
+  const n = parecido ? prev.n + 1 : 1;
+  mapa[ticker] = { n: n, precio: precio, en: Date.now() };
+  try { localStorage.setItem(clave, JSON.stringify(mapa)); } catch(e) {}
+  return n;
+};
+window._bandaLimpiar263 = function(ticker) {
+  const clave = 'aidanai_banda_rechazos:cuentas';
+  try {
+    const mapa = JSON.parse(localStorage.getItem(clave) || '{}') || {};
+    if (mapa[ticker]) { delete mapa[ticker]; localStorage.setItem(clave, JSON.stringify(mapa)); }
+  } catch(e) {}
+};
+/* 26.3 (error 13): precio BTC vivo sin guardar no parece guardado.
+   Si la subida falla o queda pendiente, queda un aviso fijo junto al
+   botón LIVE y la pastilla en «Pendiente» hasta que se confirme. */
+window._marcarPrecioBTCSinGuardar263 = function(sinGuardar) {
+  window._precioBTCSinGuardar263 = !!sinGuardar;
+  ['btn-precios-live', 'btn-precios-live-dash'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn || !btn.parentElement) return;
+    let aviso = btn.parentElement.querySelector('.aviso-precio-sin-guardar-263');
+    if (sinGuardar && !aviso) {
+      aviso = document.createElement('div');
+      aviso.className = 'aviso-precio-sin-guardar-263';
+      aviso.setAttribute('role', 'status');
+      aviso.style.cssText = 'color:#FFD60A;font-size:13px;font-weight:800;margin-top:6px;text-align:center;';
+      aviso.textContent = '⚠️ Precio BTC nuevo aún SIN guardar en OneDrive';
+      btn.parentElement.appendChild(aviso);
+    } else if (!sinGuardar && aviso) {
+      aviso.remove();
+    }
+  });
+  if (sinGuardar && window.AppState) window.AppState.actualizarSemaforo('amarillo');
+};
 window.actualizarPreciosAutomatico=async function(modoSilencioso=false){
   const posiciones=window.datosCartera||[];
   const cripto=posiciones.filter(p=>window.esBTCCartera(p)); // 26.2: solo BTC
@@ -15056,23 +15562,40 @@ window.actualizarPreciosAutomatico=async function(modoSilencioso=false){
     const tickers=[...new Set(cripto.map(p=>String(p.ticker).toUpperCase().trim()))];
     const precios={}; const fallos=[];
     for(const t of tickers){ const pr=await window.obtenerPrecioBinance(t); if(pr==null) fallos.push(t); else precios[t]=pr; }
-    let tocadas=0; const rechazadas=[];
+    let tocadas=0; const rechazadas=[]; const aceptadasTrasRechazos=[];
     cripto.forEach(pos=>{
       const t=String(pos.ticker).toUpperCase().trim(); const pr=precios[t];
       if(pr==null) return;
-      if(!window.precioEnBanda(t,pr,pos.precioActual)){ rechazadas.push(t); return; }
+      if(!window.precioEnBanda(t,pr,pos.precioActual)){
+        // 26.3: 3 rechazos seguidos parecidos = el malo era el guardado.
+        if (window._bandaRechazos263(t, pr) >= 3) {
+          window._bandaLimpiar263(t);
+          aceptadasTrasRechazos.push(t);
+        } else { rechazadas.push(t); return; }
+      } else {
+        window._bandaLimpiar263(t);
+      }
       pos.tipo=window.normalizarTipoCartera(pos.tipo);
       pos.precioActual=pr; pos.precioFuente='Binance '+t+'/EUR'; pos.precioActualizadoEn=new Date().toISOString();
       tocadas++;
     });
+    if (aceptadasTrasRechazos.length && !modoSilencioso) {
+      notify('ℹ️ El precio guardado de '+[...new Set(aceptadasTrasRechazos)].join(', ')+
+        ' parecía erróneo: tras varios precios seguidos parecidos se ha aceptado el precio real de Binance.','warning');
+    }
     if(tocadas){
       window.calcularValoresCartera(); window.renderizarCartera();
       if(window.UIEvents) window.UIEvents.emitir('datos:actualizados');
+      // 26.3 (error 13): mientras sube, el precio se marca sin guardar;
+      // solo se retira el aviso si OneDrive confirmó.
+      window._marcarPrecioBTCSinGuardar263(true);
       const ok=(typeof window.guardarUniversal==='function')?await window.guardarUniversal(undefined,{skipEmit:true}):true;
-      if(!modoSilencioso) notify((ok?'✅ ':'⚠️ ')+'Precios actualizados: '+Object.keys(precios).filter(t=>!rechazadas.includes(t)).join(', ')
+      window._marcarPrecioBTCSinGuardar263(!ok);
+      if(!ok) notify('⚠️ Precio BTC nuevo SIN guardar en OneDrive todavía: queda pendiente y se subirá al sincronizar.','warning');
+      else if(!modoSilencioso) notify('✅ Precios actualizados y guardados: '+Object.keys(precios).filter(t=>!rechazadas.includes(t)).join(', ')
         +(fallos.length?' · sin precio: '+fallos.join(', '):'')
-        +(rechazadas.length?' · rechazado por absurdo: '+[...new Set(rechazadas)].join(', '):'')
-        +(ok?'':' · pendiente de sincronizar'), ok&&!fallos.length?'success':'warning');
+        +(rechazadas.length?' · rechazado por absurdo: '+[...new Set(rechazadas)].join(', '):''),
+        !fallos.length?'success':'warning');
     } else if(!modoSilencioso){
       notify('No se pudo actualizar ningún precio'+(fallos.length?' ('+fallos.join(', ')+')':'')+(rechazadas.length?' · precio absurdo rechazado: '+[...new Set(rechazadas)].join(', '):''),'error');
     }
@@ -15113,7 +15636,10 @@ window.refrescarPrecioBTCModal=async function(){
   inp.placeholder='Consultando...';
   const precio=await window.obtenerPrecioBinance(t);
   if(contextoModal()!==ctx) return; // cambió ticker/tipo mientras tanto: no pisar
-  if(precio!=null&&window.precioEnBanda(t,precio,inp.value)){
+  const _bandaOk263 = precio!=null && (window.precioEnBanda(t,precio,inp.value) ||
+    window._bandaRechazos263(t, precio) >= 3); // 26.3: salida de banda también aquí
+  if(_bandaOk263){
+    window._bandaLimpiar263(t);
     inp.value=precio; inp.dataset.precioFuente='Binance '+t+'/EUR'; inp.dataset.precioActualizadoEn=new Date().toISOString();
     if(window.actualizarPreviewPnl) window.actualizarPreviewPnl();
     notify('Precio '+t+' actualizado desde Binance','success');
@@ -15344,6 +15870,19 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <p>Fíjate en la cajita de aquí arriba: es mi <strong>buscador de la ayuda</strong>. Escribe una palabra —«gasto», «huella», «cartera», sin preocuparte por las tildes— y te llevaré directa al primer tema que habla de eso, con tu palabra pintada de amarillo. Para volver a ver la ayuda entera, toca la ✕ roja grande junto al buscador. Debajo tienes el <strong>índice</strong> con botones para saltar a cada tema, y un botón verde para <strong>compartir esta ayuda por WhatsApp</strong>. Así no tienes que leértela entera cada vez, campeona.</p>
 <blockquote>💛 Tu frase mágica, Norma: «La pastilla verde me dice que todo está guardado». Si arriba ves el ✓ verde con la hora, tus números están a salvo en OneDrive y puedes estar tranquila.</blockquote>
 
+<h2 class="cta-help-seccion">✨ Novedades de la 26.3, en corto</h2>
+<ul>
+<li><strong>Centro de sincronización:</strong> al tocar la pastilla de arriba verás un resumen clarito: qué ya subió a OneDrive, qué falta por subir y si hay conflictos. Cada conflicto se elige <strong>uno a uno</strong> («Quedarme con mi cambio» o «Quedarme con OneDrive»), sin tener que decidirlo todo de golpe.</li>
+<li><strong>Fijos con calendario de 12 meses:</strong> en la pestaña <strong>fijos</strong>, debajo de tus reglas, verás mes a mes lo que entra y sale y cómo quedaría el saldo. Y ahora un fijo puede ser <strong>trimestral</strong> (cada 3 meses) o <strong>semestral</strong> (cada 6), además de mensual, semanal, diario y anual.</li>
+<li><strong>Se bloquea al minimizar:</strong> si dejas Cuentas en segundo plano y vuelves, te pedirá el PIN o la huella otra vez, como cerrar la puerta al salir de una habitación. No se pierde nada: volverás a la misma pantalla, con tus cambios pendientes a salvo.</li>
+<li><strong>Cabecera más fácil de tocar:</strong> los iconitos de arriba son más grandes para el dedo y están en dos filas, para que ninguno quede escondido. El botón <strong>atrás</strong> de tu móvil cierra lo que tengas abierto (un formulario, la cartera, esta ayuda…), una cosa cada vez.</li>
+<li><strong>Avisos que no se tapan:</strong> los mensajitos de abajo salen en fila, de uno en uno, y cuando algo se está sincronizando lo verás escrito: «⏳ Sincronizando…».</li>
+<li><strong>Precio de Bitcoin honesto:</strong> si el precio nuevo de BTC aún no se ha guardado en OneDrive, verás un aviso amarillo que lo dice. Solo cuando la pastilla esté verde ✓ estará guardado de verdad. El resto de monedas sigue con precio manual, como siempre.</li>
+<li><strong>Copia de seguridad completa:</strong> la copia en OneDrive incluye también tus cambios pendientes, y se quedan las últimas 10 copias, sin llenarse de copias viejas.</li>
+<li><strong>Tu PIN, más protegido:</strong> sigue siendo tu PIN de 4 números de siempre, no tienes que cambiarlo. Por dentro, la cerradura es ahora más dura de forzar. Eso sí, te lo digo claro: 4 números son 4 números, así que no uses 1234 ni tu año de nacimiento, y no compartas el PIN con nadie.</li>
+<li>La versión es la <strong>26.3</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+</ul>
+
 <h2 class="cta-help-seccion">✨ Novedades de la 26.2, en corto</h2>
 <ul>
 <li><strong>Tu llave, solo de Cuentas:</strong> el PIN, los intentos y la huella de Cuentas ya no se mezclan con los de pruebas. Entras con <strong>tu PIN de siempre</strong>; la huella hay que <strong>reactivarla una sola vez</strong> en Ajustes, en la tarjeta 👆 HUELLA, y quedará solo para Cuentas. Si un día falta la clave guardada, la app te pedirá crear un PIN: nunca entra sin pedir nada.</li>
@@ -15351,7 +15890,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>Lo borrado no resucita:</strong> si borras algo a mano, aunque otro móvil toque el Excel después, no vuelve solo. Y si algo se borró en OneDrive mientras tú lo editabas, te saldrá como conflicto para que elijas tú; sin tu permiso, el borrado gana.</li>
 <li><strong>Pendientes con nombre y apellido:</strong> los cambios sin subir van cifrados con tu PIN y marcados como de Cuentas y de vuestro archivo. Si aparecieran pendientes antiguos de otra cuenta o archivo, quedan archivados y no se mezclan con vuestros números.</li>
 <li><strong>Precio automático solo BTC:</strong> el botón ⚡ LIVE actualiza únicamente Bitcoin. ETH, LINK, ZEC y cualquier otra moneda quedan con el precio manual que escribáis, sin cambiarse solas.</li>
-<li>La versión es la <strong>26.2</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+<li>Esa fue la versión <strong>26.2</strong>.</li>
 </ul>
 
 <h2 class="cta-help-seccion">✨ Novedades de la 26.1, en corto</h2>
@@ -15386,7 +15925,8 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li>La huella es <strong>solo en el móvil</strong>: en el ordenador se entra siempre con el PIN, y eso es normal.</li>
 <li>Si la huella falla o la cancelas, no pasa nada: el PIN sigue funcionando igual.</li>
 <li>El PIN de Cuentas es <strong>solo de Cuentas</strong>: cambiarlo aquí no cambia el de pruebas, y al revés. Y si la app no encuentra tu clave guardada, te pedirá crear un PIN nuevo en el teclado; nunca se abre sola sin pedir nada.</li>
-<li>Para <strong>cambiar el PIN</strong>: en Ajustes, tarjeta <strong>🔐 SEGURIDAD · CAMBIAR PIN</strong>, escribe el PIN actual, el nuevo dos veces y toca <strong>ACTUALIZAR PIN</strong>. Hazlo solo si estás segura y apúntalo donde Dani y tú guardáis estas cosas.</li>
+<li>Para <strong>cambiar el PIN</strong>: en Ajustes, tarjeta <strong>🔐 SEGURIDAD · CAMBIAR PIN</strong>, escribe el PIN actual, el nuevo dos veces y toca <strong>ACTUALIZAR PIN</strong>. Hazlo solo si estás segura y apúntalo donde Dani y tú guardáis estas cosas. Si el cambio queda pendiente de subir, la app te lo dirá y en el otro móvil seguirá valiendo el PIN anterior hasta que se guarde en OneDrive: no lo cambiéis en los dos móviles a la vez.</li>
+<li><strong>Al minimizar se bloquea:</strong> si sales de Cuentas a otra aplicación y vuelves pasado un momento, te pedirá el PIN o la huella. Es normal y es por vuestra seguridad; tus datos y tus cambios pendientes siguen justo donde estaban.</li>
 </ul>
 
 <h2 class="cta-help-seccion">🟢 La pastilla verde, la amarilla y el botón ☁️</h2>
@@ -15399,7 +15939,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li>🔴 <strong>«⚠ Conflicto»:</strong> el mismo dato cambió en dos sitios a la vez. No se ha perdido nada: toca la pastilla y elige qué versión se queda, como te explico justo debajo.</li>
 </ul>
 <h3>Toca la pastilla: la pantalla de Sincronización</h3>
-<p>Si tocas la pastilla se abre <strong>Sincronización</strong>, donde te digo con palabras claras si estás en OneDrive o con la copia del móvil, y si hay cambios pendientes o en conflicto. Allí tienes el botón verde <strong>«Guardar ahora en OneDrive»</strong> y, si hubo un problema de conexión, el botón azul <strong>«☁️ Conectar con OneDrive»</strong>.</p>
+<p>Si tocas la pastilla se abre el <strong>Centro de sincronización</strong>: arriba, un resumen que te dice qué ya subió a OneDrive y qué falta; debajo, los pendientes y los conflictos, cada uno con su elección. Allí tienes el botón verde <strong>«Guardar ahora en OneDrive»</strong>, el azul <strong>«☁️ Conectar / descargar de OneDrive»</strong> y uno para actualizar esa pantalla. Si un conflicto no lo tienes claro, déjalo esperando y pregúntale a Dani: no se rompe nada por esperar.</p>
 <p>Si la sesión ha caducado, toca <strong>☁️ Conectar con OneDrive</strong> (también está la nubecita ☁️ arriba, junto a la pastilla): se abrirá el inicio de sesión de Microsoft, en la misma ventana si la emergente se bloquea, y al terminar volverás a Cuentas. Cuando la pastilla se ponga verde con su ✓ y la hora, ya estáis conectados de verdad. Si te pide elegir cuenta, elige la de siempre, la de casa; si dudas, para y pregúntale a Dani, sin vergüenza ninguna.</p>
 <p>Los demás iconitos de arriba son atajos: el <strong>❓</strong> abre esta ayuda (¡hola, soy yo!), la <strong>lupa 🔍</strong> busca en todo el historial, el <strong>ojo 👁️</strong> oculta los importes (modo caja fuerte, para mirar sin cotillas), la <strong>flecha circular</strong> te lleva a Fijos, la <strong>rueda ⚙️</strong> a Ajustes y el <strong>botón rojo de encendido</strong> es para salir cerrando la sesión de OneDrive. La carpeta y la flecha de subir son para trabajar con un archivo local: esos déjaselos a Dani, tú no los necesitas en el día a día.</p>
 
@@ -15477,11 +16017,12 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <ol>
 <li>Toca el <strong>+</strong> y rellena el gasto o ingreso como siempre.</li>
 <li>Marca <strong>«Hacer recurrente»</strong>.</li>
-<li>Elige la <strong>FRECUENCIA DE REPETICIÓN</strong>: Mensual, Semanal, Diario o Anual. Si es semanal o diario, marca qué días de la semana.</li>
+<li>Elige la <strong>FRECUENCIA DE REPETICIÓN</strong>: Mensual, Trimestral (cada 3 meses), Semestral (cada 6 meses), Semanal, Diario o Anual. Si es semanal o diario, marca qué días de la semana. Si eliges el día 31, en febrero pasará al último día del mes y en marzo volverá solo al 31.</li>
 <li>Guarda. Ojo al aviso del formulario: al marcarlo recurrente, el importe <strong>no se anota hoy</strong>; se guarda como regla futura y se anotará en su fecha.</li>
 </ol>
 <h3>Verlos y tocarlos</h3>
-<p>En la pestaña <strong>fijos</strong> ves cada regla en su tarjeta, ordenadas por próxima fecha, con su importe, su frecuencia y su cuenta. En cada tarjeta tienes <strong>✏️ EDITAR</strong> (cambiar importe, fecha o cuenta), <strong>📄 DUPLICAR</strong> (copiar la regla) y <strong>🗑️ BORRAR</strong> (eliminar la regla; te pedirá confirmación, y los movimientos ya anotados en el pasado se quedan como están).</p>
+<p>En la pestaña <strong>fijos</strong> ves cada regla en su tarjeta, ordenadas por próxima fecha, con su importe, su frecuencia y su cuenta. Debajo tienes el <strong>calendario de los próximos 12 meses</strong>: mes a mes, qué fijos tocan, cuánto entra, cuánto sale y cómo quedaría el saldo total de vuestras cuentas si solo hubiera esos movimientos. Es una previsión para mirar tranquila, no cambia ningún dato.</p>
+<p>En cada tarjeta de fijo tienes En cada tarjeta tienes <strong>✏️ EDITAR</strong> (cambiar importe, fecha o cuenta), <strong>📄 DUPLICAR</strong> (copiar la regla) y <strong>🗑️ BORRAR</strong> (eliminar la regla; te pedirá confirmación, y los movimientos ya anotados en el pasado se quedan como están).</p>
 <p>Y en <strong>Inicio</strong>, el aviso de <strong>Próximos 15 días</strong> te chiva qué recibos vienen, para que dejes saldo preparado. Si un fijo cambia de importe —la luz, que es muy suya—, edita la regla y los próximos ya saldrán con el importe nuevo.</p>
 
 <h2 class="cta-help-seccion">💼 Patrimonio y cartera</h2>
@@ -15722,6 +16263,146 @@ if(share){
     'Ábrela aquí, entra con tu PIN y toca el icono ❓ de arriba: https://danijdzg.github.io/aiDANaI/cuentas/';
   share.href='https://wa.me/?text='+encodeURIComponent(texto);
 }
+})();
+</script>
+
+<script>
+/* ════════════════════════════════════════════════════════════════════
+   26.3 · Rebloqueo al minimizar (16), atrás/Escape en todos los
+   modales (24) y accesibilidad de cabecera (mejora 10).
+   ════════════════════════════════════════════════════════════════════ */
+(function() {
+'use strict';
+
+/* ── 24 · Cerrar el modal superior, uno a uno ── */
+function visible263(el) {
+    if (!el) return false;
+    try {
+        const cs = window.getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+    } catch (e) { return false; }
+}
+window._cerrarModalSuperior263 = function() {
+    // Orden de arriba abajo: confirmación primero (cancelar = no),
+    // luego sincronización, cartera, extracto, desglose, buscador,
+    // calculadora y formulario. La ayuda se gestiona aparte.
+    const conf = document.getElementById('modal-confirmacion');
+    if (conf && visible263(conf)) {
+        const btnNo = document.getElementById('btn-modal-cancelar-pro');
+        if (btnNo) { btnNo.click(); return true; }
+        conf.style.display = 'none';
+        window._confirmacionAbierta = false;
+        return true;
+    }
+    const sync = document.getElementById('modal-sync-v21');
+    if (sync) { if (window.cerrarPantallaSync) window.cerrarPantallaSync(); else sync.remove(); return true; }
+    const cartera = document.getElementById('modal-cartera-pos');
+    if (cartera && cartera.classList.contains('active')) {
+        if (window.cerrarModalCartera) window.cerrarModalCartera();
+        else cartera.classList.remove('active');
+        return true;
+    }
+    const extracto = document.getElementById('modal-extracto');
+    if (extracto && (extracto.classList.contains('active') || visible263(extracto))) {
+        if (window.cerrarModalExtracto) window.cerrarModalExtracto();
+        extracto.classList.remove('active');
+        extracto.style.display = '';
+        return true;
+    }
+    const desglose = document.getElementById('modal-desglose-cuentas');
+    if (desglose && visible263(desglose)) {
+        if (window.cerrarDesgloseCuentas) window.cerrarDesgloseCuentas();
+        else desglose.style.display = 'none';
+        return true;
+    }
+    const spotlight = document.getElementById('spotlight-modal');
+    if (spotlight && spotlight.classList.contains('active')) {
+        if (window.cerrarSpotlight) window.cerrarSpotlight();
+        else spotlight.classList.remove('active');
+        return true;
+    }
+    const calc = document.getElementById('calc-modal');
+    if (calc && visible263(calc)) { calc.style.display = 'none'; return true; }
+    const manual = document.getElementById('modal-manual');
+    if (manual && manual.classList.contains('active')) {
+        if (typeof window.cerrarModal === 'function') window.cerrarModal();
+        else manual.classList.remove('active');
+        return true;
+    }
+    return false;
+};
+// Escape hace lo mismo que atrás (la ayuda y la confirmación ya
+// tenían el suyo; este cubre el resto sin pisarles: si la ayuda está
+// abierta, manda ella).
+document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    const ayuda = document.getElementById('cta-help-overlay');
+    if (ayuda && ayuda.classList.contains('cta-help--open')) return;
+    const auth = document.getElementById('auth-overlay');
+    if (auth && visible263(auth)) return; // en el PIN, Escape no abre nada
+    if (window._cerrarModalSuperior263()) e.preventDefault();
+});
+
+/* ── 16 · Rebloqueo al minimizar ──
+   Al pasar la app a segundo plano se tapa con la pantalla de PIN
+   (también protege la miniatura de «recientes»). Al volver pide PIN
+   o huella; el estado y los cambios pendientes quedan intactos en
+   memoria y en el journal, y se vuelve a la misma pantalla.
+   Vistazo de menos de 1,5 s (cambiar de app y volver) no bloquea. */
+let _ocultaDesde263 = 0;
+document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'hidden') {
+        _ocultaDesde263 = Date.now();
+        // Journal y copia al día antes de tapar: nada pendiente se pierde.
+        try { if (window.SyncSeguro) window.SyncSeguro.actualizarJournalDesdeEstado(); } catch (e) {}
+        try { if (window.CopiaLocal) window.CopiaLocal.programarGuardado('minimizar'); } catch (e) {}
+        return;
+    }
+    if (document.visibilityState !== 'visible') return;
+    const ocultaMs = _ocultaDesde263 ? Date.now() - _ocultaDesde263 : 0;
+    _ocultaDesde263 = 0;
+    if (ocultaMs < 1500) return;
+    if (!window._appDesbloqueada) return;
+    if (typeof PinSecurity === 'undefined' || PinSecurity.esVirgen()) return;
+    const auth = document.getElementById('auth-overlay');
+    if (!auth || visible263(auth)) return;
+    window._esRebloqueo263 = true;
+    window._appDesbloqueada = false;
+    auth.style.display = 'flex';
+    if (typeof window.mostrarPin === 'function') window.mostrarPin();
+    const msg = document.getElementById('auth-message');
+    if (msg) msg.innerText = 'Introduce PIN para seguir';
+});
+
+/* ── Mejora 10 · Toque y teclado ──
+   Botones de cierre y subnav con área mínima de 44px sin cambiar el
+   icono, y nombre accesible para botones de solo icono que no lo
+   tengan (el orden de tabulación es el del documento: cabecera →
+   contenido → pestañas). */
+const estilo263 = document.createElement('style');
+estilo263.id = 'css-263-accesibilidad';
+estilo263.textContent =
+    '.btn-close-cockpit{min-width:44px;min-height:44px;}' +
+    '.subnav-btn{min-height:44px;}' +
+    '.bottom-nav button{min-height:44px;min-width:44px;}' +
+    'header .btn-mini-head,header .btn-ayuda-head{min-width:44px;min-height:44px;}' +
+    '@media (prefers-reduced-motion: reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important;}}';
+document.head.appendChild(estilo263);
+function etiquetarBotones263() {
+    document.querySelectorAll('button').forEach(b => {
+        if (b.getAttribute('aria-label') || b.title) return;
+        const texto = (b.textContent || '').trim();
+        if (texto && texto.length > 2 && !/^[a-z_]+$/.test(texto)) return;
+        const icono = b.querySelector('.material-icons');
+        const nombre = icono ? (icono.textContent || '').trim() : texto;
+        if (nombre) b.setAttribute('aria-label', nombre.replace(/_/g, ' '));
+    });
+}
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', etiquetarBotones263);
+} else etiquetarBotones263();
+new MutationObserver(() => etiquetarBotones263())
+    .observe(document.body, { childList: true, subtree: true });
 })();
 </script>
 
