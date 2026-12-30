@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.0 · 30-12-2026';
+    window.APP_VERSION = '26.1 · 30-12-2026';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -1503,6 +1503,15 @@ button:active:not(:disabled), .btn:active:not(:disabled) {
     border-color: var(--theme-color);
     box-shadow: 0 0 14px var(--theme-color);
 }
+/* 26.1: sin recuadro azul al añadir movimientos. El contorno azul
+   genérico de foco duplicaba el brillo del color del modo
+   (rojo gasto, verde ingreso, azul traspaso) que ya marca la
+   casilla activa; el importe se marca con subrayado del modo. */
+#modal-manual input:focus-visible, #modal-manual select:focus-visible,
+#modal-manual textarea:focus-visible { outline: none; }
+#modal-manual .cockpit-amount:focus-visible {
+    border-bottom: 2px solid var(--theme-color);
+}
 .input-label-mini { font-size: 13px; color: var(--theme-color); font-weight: 700; text-transform: uppercase; margin-bottom: 4px; opacity: 0.8; }
 .input-field-cockpit { background: transparent; border: none; color: #fff; width: 100%; font-size: 13px; font-weight: 600; outline: none; font-family: 'Inter', sans-serif; padding: 0; }
 /* En móvil, 16px en campos editables evita el zoom automático de iOS al enfocar. */
@@ -2079,7 +2088,28 @@ input:not(:placeholder-shown) + .btn-clear-input { opacity: 1; pointer-events: a
     #marco-f7 header { max-width: none; }
 }
 </style>
-<!-- v14: eliminado script residual /_aistudio-iframe.js (solo existía en el editor, daba 404 en producción) --></head>
+<!-- v14: eliminado script residual /_aistudio-iframe.js (solo existía en el editor, daba 404 en producción) -->
+<style id="css-261-afinado">
+/* 26.1 afinado (puntos 4 y 5 aprobados por Dani) */
+/* 4: hueco central para el botón +; «fijos» ya no queda debajo y
+   PATRIMONIO tiene columna más ancha para caber a 393 y 412 px. */
+.bottom-nav{display:grid !important;grid-template-columns:1fr 1fr 72px 1fr 1.35fr 1fr !important;justify-content:stretch !important;}
+#nav-inicio{grid-column:1;} #nav-diario{grid-column:2;}
+#nav-fijos{grid-column:4;} #nav-patrimonio{grid-column:5;} #nav-ajustes{grid-column:6;}
+.bottom-nav .nav-item{font-size:11px !important;letter-spacing:0 !important;padding-left:0 !important;padding-right:0 !important;white-space:nowrap;}
+.nav-center-slot{left:calc(39.7% - 29px) !important;right:auto !important;margin:0 !important;}
+/* 5: toque de 44 px en botones diarios y toda la caja tocable. */
+.mode-option{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}
+.rango-btn{min-height:44px !important;min-width:44px;}
+.day-check{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
+.day-check span{width:40px !important;height:40px !important;line-height:40px !important;}
+#modal-manual .cockpit-input-box{min-height:64px;cursor:pointer;}
+#modal-manual .cockpit-input-box .input-field-cockpit{min-height:28px;}
+/* 3: campo rellenado solo, marcado de forma duradera. */
+.campo-rellenado-solo{box-shadow:inset 0 0 0 2px #FFD60A !important;border-radius:8px;}
+#m-aviso-magia{display:none;grid-column:span 2;background:rgba(255,214,10,.14);border:1px solid #FFD60A;color:#FFD60A;border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;line-height:1.35;}
+</style>
+</head>
 <body>
 <div id="marco-f7">
 <div id="toast-container" style="position:fixed;bottom:90px;left:50%;transform:translateX(-50%);z-index:99998;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;pointer-events:none;width:90%;max-width:400px;"></div>
@@ -3055,7 +3085,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.0 · 30-12-2026</div>
+        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.1 · 30-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -3121,6 +3151,7 @@ DN
 <input type="text" id="m-desc" class="input-field-cockpit" placeholder="¿En qué has gastado?" onkeyup="detectarMagia(this.value)">
 <span class="material-icons field-icon">edit</span>
 </div>
+<div id="m-aviso-magia" role="status"></div>
 <div class="cockpit-input-box">
 <label class="input-label-mini">FECHA</label>
 <input type="date" id="m-fecha" class="input-field-cockpit">
@@ -3138,7 +3169,7 @@ DN
 <select id="m-concepto" class="input-field-cockpit"><option>Selecciona...</option></select>
 </div>
 <div class="cockpit-input-box span-2-cols">
-<label class="input-label-mini">BENEFICIARIO (OPCIONAL)</label>
+<label class="input-label-mini">¿PARA QUIÉN? D / N / DN</label>
 <select id="m-beneficiario" class="input-field-cockpit"><option>Selecciona...</option></select>
 </div>
 <div class="cockpit-input-box span-2-cols" style="border: 1px dashed var(--c-accent); background: rgba(255, 214, 10, 0.05);">
@@ -3502,7 +3533,10 @@ window.FinanceModel = (function() {
     // v20: en el modal un único separador es SIEMPRE decimal (12.345 = 12,345).
     function parseDecimalModal(valor) {
         if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
-        const raw = String(valor == null ? '' : valor).trim();
+        // 26.1: el importe relleno al editar/duplicar lleva « €»
+        // («12,34 €»); sin quitarlo el lector devolvía 0 y guardar
+        // sin tocar el importe fallaba.
+        const raw = String(valor == null ? '' : valor).trim().replace(/€/g, '').replace(/\u00A0/g, ' ').trim();
         if (raw.includes('.') && raw.includes(',')) return parseMoney(raw);
         return parseCantidad(raw);
     }
@@ -8552,11 +8586,39 @@ if (usuario === 'D') {
         if (sc && ult.cuenta && [...sc.options].some(o=>o.value===ult.cuenta) && !sc.dataset.manual) sc.value = ult.cuenta;
         if (sk && ult.concepto && [...sk.options].some(o=>o.value===ult.concepto) && !sk.dataset.manual) sk.value = ult.concepto;
     } catch(e) {}
+    // 26.1: base para «¿descartar lo escrito?»; con retardo para
+    // que editar/duplicar ya haya rellenado los campos (50 ms).
+    const _avisoMagia = document.getElementById('m-aviso-magia');
+    if (_avisoMagia) { _avisoMagia.style.display = 'none'; _avisoMagia.textContent = ''; }
+    document.querySelectorAll('.campo-rellenado-solo').forEach(el => el.classList.remove('campo-rellenado-solo'));
+    setTimeout(() => { if (modal.classList.contains('active')) window._marcarBaseModal261(); }, 350);
 }
 // =========================================================
 // CIERRE DE MODAL BLINDADO Y UX PREMIUM
 // =========================================================
-function cerrarModal() {
+// 26.1: foto de lo escrito al abrir, para preguntar al cerrar si
+// hay cambios sin guardar (punto 2). El tipo no entra en la foto:
+// cambiar GASTO/INGRESO/TRASPASO sin escribir nada no pregunta.
+window._fotoModal261 = function() {
+    const v = id => { const el = document.getElementById(id); return el ? String(el.value || '') : ''; };
+    const chk = document.getElementById('m-es-recurrente');
+    return JSON.stringify([v('m-id'), v('m-cantidad'), v('m-desc'), v('m-fecha'),
+        v('m-cuenta'), v('m-cuenta-destino'), v('m-concepto'), v('m-beneficiario'),
+        chk && chk.checked ? '1' : '0']);
+};
+window._marcarBaseModal261 = function() { window._baseModal261 = window._fotoModal261(); };
+function cerrarModal(forzar) {
+    const _modal261 = document.getElementById('modal-manual');
+    if (!forzar && _modal261 && _modal261.classList.contains('active')
+        && window._baseModal261 && window._fotoModal261() !== window._baseModal261
+        && !window._preguntandoCierre261) {
+        window._preguntandoCierre261 = true;
+        const _preg = (typeof window.pedirConfirmacion === 'function')
+            ? window.pedirConfirmacion('¿Descartar lo escrito?', 'Tienes cambios sin guardar en este movimiento. Si cierras, se pierde lo escrito.', '🤔')
+            : Promise.resolve(confirm('¿Descartar lo escrito?'));
+        _preg.then(ok => { window._preguntandoCierre261 = false; if (ok) cerrarModal(true); });
+        return;
+    }
 	const chkRecurrente = document.getElementById('m-es-recurrente');
 if (chkRecurrente) {
     chkRecurrente.disabled = false;
@@ -8846,7 +8908,7 @@ else {
     // 🚀 UX OPTIMISTA INSTANTÁNEA: actualizamos pantalla y cerramos modal al momento
     // mientras la subida rápida a OneDrive corre en segundo plano (con cola anti-pérdidas).
     if (window.UIEvents) window.UIEvents.emitir('datos:actualizados');
-    if (typeof window.cerrarModal === 'function') window.cerrarModal();
+    if (typeof window.cerrarModal === 'function') window.cerrarModal(true); // 26.1: ya guardado
     if (typeof vibrar === 'function') {
         if (modoActual === 'traspaso') vibrar('traspaso');
         else if (modoActual === 'gasto' || modoActual === 'pago') vibrar('gasto');
@@ -9025,7 +9087,7 @@ renderizar();
 actualizarDashboard();
 }
 // 5. Cerrar modal y avisar
-cerrarModal();
+cerrarModal(true); // 26.1: ya borrado
 if (typeof window._mostrarDeshacerBorrado === 'function' && _registrosBorrados.length) {
     window._mostrarDeshacerBorrado(_registrosBorrados, _tumbasBorrado);
 } else {
@@ -9034,7 +9096,7 @@ if (typeof window._mostrarDeshacerBorrado === 'function' && _registrosBorrados.l
 if(typeof vibrar === 'function') vibrar('error');
 } else {
 notify("❌ No encuentro el movimiento para borrar", "warning");
-cerrarModal();
+cerrarModal(true);
 }
 } catch (e) {
 notify("❌ Error al borrar: " + e.message, "error");
@@ -9449,6 +9511,17 @@ window.aplicarBeneficiarioTraspasoPorDefecto = function() {
     return valor;
 };
 function accionFab(tipo) {
+    // 26.1 (punto 2): si el formulario ya estaba abierto, cambiar
+    // GASTO/INGRESO/TRASPASO conserva importe, descripción y demás
+    // campos escritos; antes abrirModal() los borraba.
+    const _modalPrevio = document.getElementById('modal-manual');
+    const _yaAbierto = !!(_modalPrevio && _modalPrevio.classList.contains('active'));
+    const _guardado261 = {};
+    if (_yaAbierto) {
+        ['m-id','m-cantidad','m-desc','m-fecha','m-cuenta','m-cuenta-destino','m-concepto','m-beneficiario']
+            .forEach(id => { const el = document.getElementById(id); _guardado261[id] = el ? el.value : ''; });
+        _guardado261._idEnEdicion = window.idEnEdicion || null;
+    }
     // 1. Limpiamos datos residuales antes de abrir
     if (typeof abrirModal === 'function') abrirModal();
     
@@ -9498,6 +9571,30 @@ function accionFab(tipo) {
         if (selectOrigen && selectDestino) {
             selectDestino.innerHTML = selectOrigen.innerHTML;
         }
+    }
+    // 26.1: restaurar lo escrito antes del cambio de tipo.
+    if (_yaAbierto) {
+        const _poner = (id, val) => {
+            const el = document.getElementById(id);
+            if (!el || val == null || val === '') return;
+            el.value = val;
+            if (el.tagName === 'SELECT' && el.value !== val) {
+                const opt = document.createElement('option');
+                opt.value = val; opt.text = val; el.appendChild(opt); el.value = val;
+            }
+        };
+        _poner('m-id', _guardado261['m-id']);
+        _poner('m-cantidad', _guardado261['m-cantidad']);
+        if (_guardado261['m-desc']) _poner('m-desc', _guardado261['m-desc']);
+        _poner('m-fecha', _guardado261['m-fecha']);
+        _poner('m-cuenta', _guardado261['m-cuenta']);
+        _poner('m-cuenta-destino', _guardado261['m-cuenta-destino']);
+        _poner('m-concepto', _guardado261['m-concepto']);
+        // En traspaso manda el beneficiario ya elegido; si no había,
+        // queda el D/N/DN por usuario activo puesto arriba.
+        if (_guardado261['m-beneficiario']) _poner('m-beneficiario', _guardado261['m-beneficiario']);
+        window.idEnEdicion = _guardado261._idEnEdicion;
+        if (_guardado261['m-id'] && btnAction) btnAction.innerText = "ACTUALIZAR";
     }
 }
 // ==========================================
@@ -11642,8 +11739,32 @@ return window.FinanceModel.fechaISO(fecha);
 // v21: delegado en document, porque el modal nace de una plantilla y
 // al DOMContentLoaded aún no existe; antes la marca manual nunca se ponía.
 document.addEventListener('change', (ev) => {
-    if (ev.target && ['m-cuenta','m-concepto','m-beneficiario'].includes(ev.target.id)) ev.target.dataset.manual = '1';
+    if (ev.target && ['m-cuenta','m-concepto','m-beneficiario'].includes(ev.target.id)) {
+        ev.target.dataset.manual = '1';
+        ev.target.classList.remove('campo-rellenado-solo'); // 26.1: ya lo eligió a mano
+    }
 });
+// 26.1 (punto 3): aviso fijo y visible de lo rellenado solo, en
+// vez del destello de 0,4 s que no se veía con el teclado abierto.
+// 26.1 (punto 5): tocar cualquier parte de la caja del formulario
+// enfoca/abre su campo, no solo la línea del desplegable.
+document.addEventListener('click', (ev) => {
+    const caja = ev.target && ev.target.closest ? ev.target.closest('#modal-manual .cockpit-input-box') : null;
+    if (!caja) return;
+    const campo = caja.querySelector('select, input, textarea');
+    if (!campo || ev.target === campo || campo.contains(ev.target)) return;
+    if (campo.type === 'checkbox') return; // su etiqueta ya responde entera
+    campo.focus();
+    if (campo.tagName === 'SELECT' && typeof campo.showPicker === 'function') {
+        try { campo.showPicker(); } catch (e) { /* sin selector nativo: queda enfocado */ }
+    }
+});
+window._avisarMagia261 = function(partes) {
+    const aviso = document.getElementById('m-aviso-magia');
+    if (!aviso || !partes.length) return;
+    aviso.textContent = '✨ Rellenado solo: ' + partes.join(' · ') + '. Revísalo antes de guardar.';
+    aviso.style.display = 'block';
+};
 window.detectarMagia = function(texto) {
     // 1. Validaciones iniciales
     if (!texto || texto.length < 3) return;
@@ -11657,8 +11778,7 @@ window.detectarMagia = function(texto) {
         const selConcepto = document.getElementById('m-concepto');
         if (selConcepto && !selConcepto.dataset.manual) { // v21
             selConcepto.value = "TRASPASO";
-            selConcepto.style.backgroundColor = "rgba(255, 214, 10, 0.2)";
-            setTimeout(() => selConcepto.style.backgroundColor = "", 600);
+            selConcepto.classList.add('campo-rellenado-solo'); // 26.1
         }
         // Adivinar beneficiario según el dueño de la cuenta seleccionada
         const selCuenta = document.getElementById('m-cuenta');
@@ -11681,8 +11801,8 @@ window.detectarMagia = function(texto) {
                     selBen.appendChild(opt);
                     selBen.value = dueno;
                 }
-                selBen.style.backgroundColor = "rgba(255, 214, 10, 0.2)";
-                setTimeout(() => selBen.style.backgroundColor = "", 600);
+                selBen.classList.add('campo-rellenado-solo'); // 26.1
+                window._avisarMagia261(['¿Para quién? ' + dueno]);
             }
         }
         return; // No seguir con el historial
@@ -11713,31 +11833,31 @@ window.detectarMagia = function(texto) {
     const nuevoConcepto = encontrado.concepto;
     const nuevoBeneficiario = encontrado.beneficiario;
 
+    const _partesMagia = []; // 26.1
     // Actualizar CUENTA
     const selCuenta = document.getElementById('m-cuenta');
     if (selCuenta && nuevaCuenta && !selCuenta.dataset.manual) {
+        if (selCuenta.value !== nuevaCuenta) _partesMagia.push('Cuenta ' + nuevaCuenta);
         selCuenta.value = nuevaCuenta;
-        selCuenta.style.transition = "background 0.2s";
-        selCuenta.style.backgroundColor = "rgba(0, 184, 255, 0.20)";
-        setTimeout(() => selCuenta.style.backgroundColor = "", 400);
+        selCuenta.classList.add('campo-rellenado-solo');
     }
 
     // Actualizar CONCEPTO (solo si no es traspaso, pero ya salimos antes si era traspaso)
     const selConcepto = document.getElementById('m-concepto');
     if (selConcepto && nuevoConcepto && !selConcepto.dataset.manual) {
+        if (selConcepto.value !== nuevoConcepto) _partesMagia.push('Concepto ' + nuevoConcepto);
         selConcepto.value = nuevoConcepto;
-        selConcepto.style.backgroundColor = "rgba(0, 184, 255, 0.20)";
-        setTimeout(() => selConcepto.style.backgroundColor = "", 400);
+        selConcepto.classList.add('campo-rellenado-solo');
     }
 
     // Actualizar BENEFICIARIO
     const selBeneficiario = document.getElementById('m-beneficiario');
     if (selBeneficiario && nuevoBeneficiario && !selBeneficiario.dataset.manual) {
+        if (selBeneficiario.value !== nuevoBeneficiario) _partesMagia.push('¿Para quién? ' + nuevoBeneficiario);
         selBeneficiario.value = nuevoBeneficiario;
-        // También podemos darle feedback visual (opcional)
-        selBeneficiario.style.backgroundColor = "rgba(0, 184, 255, 0.20)";
-        setTimeout(() => selBeneficiario.style.backgroundColor = "", 400);
+        selBeneficiario.classList.add('campo-rellenado-solo');
     }
+    window._avisarMagia261(_partesMagia); // 26.1: aviso fijo, no destello
 };
 // --- NUEVA UTILIDAD: PREGUNTAR CON MODAL PRO ---
 window.pedirConfirmacion = function(titulo, mensaje, icono = "🤔") {
@@ -11875,7 +11995,7 @@ if ((frec === 'Diario' || frec === 'Semanal') && diasStr === '') {
     }
 
     const _okRegla = await guardarUniversal();
-    if(typeof cerrarModal === 'function') cerrarModal();
+    if(typeof cerrarModal === 'function') cerrarModal(true); // 26.1: regla ya guardada
     notify(_okRegla ? "✅ Regla fija guardada" : "⚠️ Regla pendiente de sincronizar", _okRegla ? "success" : "warning");
     if(typeof cargarVistafijos === 'function') cargarVistafijos();
 };
@@ -11933,10 +12053,21 @@ window._agregarDesdeRecurrenteInterno = async function(regla, fechaPrevista, _fe
     const tipoReglaLimpio = String(regla.tipoRegla || '').toLowerCase().trim();
     const destinoLimpio = String(regla.cuentaDestino || '').trim();
 
+    // 26.1 (punto 12): una regla de traspaso sin destino válido no
+    // crea una sola pata descuadrada: avisa y no ejecuta nada.
+    if (tipoReglaLimpio === 'traspaso' && (destinoLimpio.length <= 1
+        || destinoLimpio.toUpperCase() === String(regla.cuenta || '').trim().toUpperCase())) {
+        notify("⚠️ Esta regla de traspaso no tiene cuenta destino válida. Edítala en fijos y ponle destino; no se ha anotado nada.", "warning");
+        return;
+    }
     // 3. Lógica divisoria: Traspaso (2 movs) vs Gasto/Ingreso (1 mov)
     if (tipoReglaLimpio === 'traspaso' && destinoLimpio.length > 1) {
         const benefRegla = String(regla.beneficiario || '').toUpperCase().trim();
-        const benefTraspasoFijo = ['D', 'N', 'DN'].includes(benefRegla) ? benefRegla : '';
+        // 26.1: regla antigua sin beneficiario D/N/DN: las dos patas
+        // llevan el del usuario activo, como en la 26.0; ya no se
+        // parte DN en D en una pata y N en la otra.
+        const benefTraspasoFijo = ['D', 'N', 'DN'].includes(benefRegla)
+            ? benefRegla : window.beneficiarioTraspasoPorDefecto();
         // Movimiento 1: El dinero sale (Origen)
         movimientosAGuardar.push({
             // v22: id determinista regla+fecha: reintentar o añadirlo
@@ -11947,7 +12078,7 @@ window._agregarDesdeRecurrenteInterno = async function(regla, fechaPrevista, _fe
             concepto: regla.concepto,
             importe: -Math.abs(regla.importe), // Negativo
             descripcion: `>> A: ${destinoLimpio} | ${regla.descripcion || ''}`,
-            beneficiario: benefTraspasoFijo || detectarDueno(regla.cuenta),
+            beneficiario: benefTraspasoFijo,
             ts: tsOperacion,
             tipo: 'traspaso'
         });
@@ -11960,7 +12091,7 @@ window._agregarDesdeRecurrenteInterno = async function(regla, fechaPrevista, _fe
             concepto: regla.concepto,
             importe: Math.abs(regla.importe), // Positivo
             descripcion: `<< DE: ${regla.cuenta} | ${regla.descripcion || ''}`,
-            beneficiario: benefTraspasoFijo || detectarDueno(destinoLimpio),
+            beneficiario: benefTraspasoFijo,
             ts: tsOperacion,
             tipo: 'traspaso'
         });
@@ -15537,8 +15668,8 @@ window.renderizarEditorConfig = function() {
                     </div>
                 </div>
                 <div style="display:flex; gap:6px; flex-shrink:0;">
-                    <button type="button" onclick="editarCuentaConfig('${nJs}')" style="padding:5px 8px; border-radius:6px; border:1px solid #0A84FF; background:transparent; color:#0A84FF; font-size:13px; font-weight:700; cursor:pointer;">Editar</button>
-                    <button type="button" onclick="borrarCuentaConfig('${nJs}')" style="padding:5px 8px; border-radius:6px; border:1px solid #FF2E4D; background:transparent; color:#FF2E4D; font-size:11px; font-weight:700; cursor:pointer;">Borrar</button>
+                    <button type="button" onclick="editarCuentaConfig('${nJs}')" style="min-height:44px;min-width:44px;padding:5px 12px; border-radius:6px; border:1px solid #0A84FF; background:transparent; color:#0A84FF; font-size:13px; font-weight:700; cursor:pointer;">Editar</button>
+                    <button type="button" onclick="borrarCuentaConfig('${nJs}')" style="min-height:44px;min-width:44px;padding:5px 12px; border-radius:6px; border:1px solid #FF2E4D; background:transparent; color:#FF2E4D; font-size:11px; font-weight:700; cursor:pointer;">Borrar</button>
                 </div>
             </div>`;
         }).join('');
@@ -15560,8 +15691,8 @@ window.renderizarEditorConfig = function() {
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:8px; background:#141416; border:1px solid #262629;">
                 <div style="font-size:13px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(conc)}</div>
                 <div style="display:flex; gap:6px; flex-shrink:0;">
-                    <button type="button" onclick="editarConceptoConfig('${cJs}')" style="padding:5px 8px; border-radius:6px; border:1px solid #0A84FF; background:transparent; color:#0A84FF; font-size:13px; font-weight:700; cursor:pointer;">Editar</button>
-                    <button type="button" onclick="borrarConceptoConfig('${cJs}')" style="padding:5px 8px; border-radius:6px; border:1px solid #FF2E4D; background:transparent; color:#FF2E4D; font-size:11px; font-weight:700; cursor:pointer;">Borrar</button>
+                    <button type="button" onclick="editarConceptoConfig('${cJs}')" style="min-height:44px;min-width:44px;padding:5px 12px; border-radius:6px; border:1px solid #0A84FF; background:transparent; color:#0A84FF; font-size:13px; font-weight:700; cursor:pointer;">Editar</button>
+                    <button type="button" onclick="borrarConceptoConfig('${cJs}')" style="min-height:44px;min-width:44px;padding:5px 12px; border-radius:6px; border:1px solid #FF2E4D; background:transparent; color:#FF2E4D; font-size:11px; font-weight:700; cursor:pointer;">Borrar</button>
                 </div>
             </div>`;
         }).join('');
@@ -16463,7 +16594,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>Histórico mes a mes que no se esconde:</strong> la <strong>📈 EVOLUCIÓN HISTÓRICA</strong> ahora se lee <strong>mes a mes</strong> (ene, feb, mar…) y sigue enseñando los meses anteriores <strong>aunque se venda todo</strong>, con el punto actual en <strong>0</strong>. El histórico no se borra nunca por vender.</li>
 <li><strong>Autocustodia con su bloque naranja propio:</strong> en la cartera verás su <strong>total</strong> y su <strong>% del patrimonio</strong>. Ese % se calcula sobre el patrimonio total <strong>incluyendo la autocustodia solo para el porcentaje</strong>; en los totales de la cartera sigue <strong>fuera, como hasta ahora</strong>. Y te lo digo con honestidad: pone <strong>«sin histórico separado registrado»</strong> porque el histórico guardado es el de la cartera sin autocustodia, y no me invento una serie aparte.</li>
 <li><strong>Alertas de cartera dentro de la app:</strong> en la tarjeta <strong>🔔 Alertas de cartera</strong> puedes cambiar dos números: cuánto tiene que moverse <strong>BTC</strong> desde su precio de referencia guardado para avisar (de partida, <strong>±5%</strong>) y el <strong>peso máximo por activo</strong> (de partida, <strong>50%</strong> de la cartera sin autocustodia). El aviso sale <strong>dentro de la app al abrir o entrar en la cartera</strong>, una vez por sesión, y con el botón <strong>Entendido</strong> no se repite en esa sesión. Ojo, con cariño y sin vender humo: <strong>con la app cerrada del todo no hay aviso push</strong>; se comprueba al entrar. Los ajustes se guardan <strong>en este móvil y en esta copia</strong>, no en el Excel, y hay un botón para <strong>fijar la referencia BTC al precio actual</strong> cuando quieras empezar de cero.</li>
-<li>La versión es la <strong>26.7</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+<li>La versión es la <strong>26.1</strong>, en pequeño abajo a la derecha en Ajustes.</li>
 </ul>
 
 <h2 class="cta-help-seccion">✨ Novedades de la 26.5, en corto</h2>
@@ -16473,7 +16604,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>Centro de sincronización completo:</strong> pendientes, conflictos y apartados se ven con su motivo y se resuelven uno a uno; también verás si hay un PIN nuevo o un precio BTC sin guardar.</li>
 <li><strong>Fijos 12 meses exactos:</strong> entra, sale, neto y saldo previsto mes a mes, sin contar las cuentas de inversión en el saldo de partida.</li>
 <li><strong>Bloqueo al minimizar con gracia de 2 minutos:</strong> mirar un WhatsApp no te pedirá el PIN; dejarla más tiempo, sí.</li>
-<li>La versión es la <strong>26.7</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+<li>La versión es la <strong>26.1</strong>, en pequeño abajo a la derecha en Ajustes.</li>
 </ul>
 
 <h2 class="cta-help-seccion">✨ Novedades de la 26.3, en corto</h2>
@@ -16486,7 +16617,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>Precio de Bitcoin honesto:</strong> si el precio nuevo de BTC aún no se ha guardado en OneDrive, verás un aviso amarillo que lo dice. Solo cuando la pastilla esté verde ✓ estará guardado de verdad. El resto de monedas sigue con precio manual, como siempre.</li>
 <li><strong>Copia de seguridad completa:</strong> la copia en OneDrive incluye también tus cambios pendientes, y se quedan las últimas 10 copias, sin llenarse de copias viejas.</li>
 <li><strong>Tu PIN, más protegido:</strong> sigue siendo tu PIN de 4 números de siempre, no tienes que cambiarlo. Por dentro, la cerradura es ahora más dura de forzar. Eso sí, te lo digo claro: 4 números son 4 números, así que no uses 1234 ni tu año de nacimiento, y no compartas el PIN con nadie.</li>
-<li>La versión es la <strong>26.7</strong>, en pequeño abajo a la derecha en Ajustes.</li>
+<li>La versión es la <strong>26.1</strong>, en pequeño abajo a la derecha en Ajustes.</li>
 </ul>
 
 <h2 class="cta-help-seccion">✨ Novedades de la 26.2, en corto</h2>
