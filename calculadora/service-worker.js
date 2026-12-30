@@ -1,6 +1,6 @@
-const CACHE_NAME = 'aidanai-calc-26-0-20261230d';
+const CACHE_NAME = 'aidanai-calc-26-1-20261230';
 const CACHE_PREFIX = 'aidanai-calc-';
-const ASSETS = ['index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+const ASSETS = ['index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'icon-bonsai.png'];
 
 self.addEventListener('install', e => {
     e.waitUntil((async () => {
@@ -35,8 +35,8 @@ self.addEventListener('fetch', e => {
             const cached = await cache.match('index.html');
             const red = fetch(new URL('index.html', self.location.href), { cache: 'no-cache' })
                 .then(res => {
-                    if (res.ok) e.waitUntil(cache.put('index.html', res.clone()));
-                    return res;
+                    if (res.ok) { e.waitUntil(cache.put('index.html', res.clone())); return res; }
+                    return cached || res;
                 });
             if (!cached) return red;
             const espera = new Promise(resolve => setTimeout(() => resolve(cached), 3000));
