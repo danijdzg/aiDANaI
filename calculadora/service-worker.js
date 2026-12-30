@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-calc-26-0-20261230c';
+const CACHE_NAME = 'aidanai-calc-26-0-1-20261230';
 const CACHE_PREFIX = 'aidanai-calc-';
 const ASSETS = ['index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
