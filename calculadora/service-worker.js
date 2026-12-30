@@ -1,15 +1,19 @@
-const CACHE_NAME = 'aidanai-calc-26-5-20261228';
+const CACHE_NAME = 'aidanai-calc-26-0-20261230c';
 const CACHE_PREFIX = 'aidanai-calc-';
-const ASSETS = ['./', 'index.html', 'manifest.json'];
+const ASSETS = ['index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
-    self.skipWaiting();
-    e.waitUntil(caches.open(CACHE_NAME).then(async cache => {
-        await Promise.allSettled(ASSETS.map(async asset => {
-            const res = await fetch(asset, { cache: 'reload' });
-            if (res.ok) await cache.put(asset === './' ? 'index.html' : asset, res);
+    e.waitUntil((async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const res = await fetch('index.html', { cache: 'reload' });
+        if (!res.ok) throw new Error('No se pudo descargar index.html');
+        await cache.put('index.html', res);
+        await Promise.allSettled(ASSETS.slice(1).map(async asset => {
+            const r = await fetch(asset, { cache: 'reload' });
+            if (r.ok) await cache.put(asset, r);
         }));
-    }));
+        await self.skipWaiting();
+    })());
 });
 
 self.addEventListener('activate', e => e.waitUntil(
@@ -21,11 +25,6 @@ self.addEventListener('activate', e => e.waitUntil(
 self.addEventListener('fetch', e => {
     if (e.request.method !== 'GET') return;
     const url = new URL(e.request.url);
-
-    // Precio y gráfico de Bitcoin NO pasan por esta caché: la propia
-    // aplicación guarda la última copia con su hora y avisa de su
-    // antigüedad. Servirlos desde aquí los haría parecer recién traídos.
-
     if (url.origin !== self.location.origin) return;
     const scope = new URL('./', self.location.href).pathname;
     if (!url.pathname.startsWith(scope)) return;
@@ -33,25 +32,27 @@ self.addEventListener('fetch', e => {
     if (isIndex) {
         e.respondWith((async () => {
             const cache = await caches.open(CACHE_NAME);
-            try {
-                const res = await fetch(e.request);
-                if (res.ok) e.waitUntil(cache.put('index.html', res.clone()));
-                return res;
-            } catch (err) {
-                const cached = await cache.match('index.html');
-                if (cached) return cached;
-                throw err;
-            }
+            const cached = await cache.match('index.html');
+            const red = fetch(new URL('index.html', self.location.href), { cache: 'no-cache' })
+                .then(res => {
+                    if (res.ok) e.waitUntil(cache.put('index.html', res.clone()));
+                    return res;
+                });
+            if (!cached) return red;
+            const espera = new Promise(resolve => setTimeout(() => resolve(cached), 3000));
+            return Promise.race([red.catch(() => cached), espera]);
         })());
         return;
     }
-
     e.respondWith((async () => {
         const cache = await caches.open(CACHE_NAME);
         const cached = await cache.match(e.request, { ignoreSearch: true });
-        if (cached) return cached;
-        const res = await fetch(e.request);
-        if (res.ok) e.waitUntil(cache.put(e.request, res.clone()));
-        return res;
+        const red = fetch(e.request, { cache: 'no-cache' })
+            .then(res => {
+                if (res.ok) e.waitUntil(cache.put(e.request, res.clone()));
+                return res;
+            })
+            .catch(err => { if (cached) return cached; throw err; });
+        return cached || red;
     })());
 });
