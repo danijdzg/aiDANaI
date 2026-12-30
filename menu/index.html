@@ -1073,7 +1073,7 @@
             <div class="clock__time"><span id="clock-time">--:--</span><span id="clock-seconds" class="clock__seconds"></span></div>
             <div id="clock-date" class="clock__date"></div>
             <div id="clock-countdown" class="clock__countdown"></div>
-            <div style="font-size:10px;opacity:.55;font-weight:700;letter-spacing:1px">26.1</div>
+            <div style="font-size:10px;opacity:.55;font-weight:700;letter-spacing:1px">26.0</div>
         </div>
         <div class="top-widgets">
             <div id="weather-widget" class="widget-pill" role="status" aria-label="Tiempo actual"></div>
@@ -1199,7 +1199,7 @@
             </a>
         </div>
 
-        <button id="fab-button" class="fab-button" type="button" aria-label="Abrir menú principal. Doble toque para abrir Todo en uno" title="Doble toque: Todo en uno" aria-expanded="false">
+        <button id="fab-button" class="fab-button" type="button" aria-label="Abrir menú principal. Doble toque para abrir aiDANaI" title="Doble toque: aiDANaI" aria-expanded="false">
             <span class="fab-aura" aria-hidden="true"></span>
             <span class="fab-ring" aria-hidden="true"></span>
             <img src="icon-512-v25.png" class="fab-button__img" alt="">
@@ -2128,25 +2128,30 @@
             const fmtEUR = (v, dec) => v.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: dec, maximumFractionDigits: dec });
             let lastCryptoAt = 0;
             let cryptoInFlight = false;
+            // 26.0: último precio guardado, para enseñarlo sin conexión.
+            const BTC_KEY = 'aidanai_menu_btc_v1';
+            const pintarBTC = (eur, chg) => {
+                const chgHtml = chg === null ? '' :
+                    ' <span class="crypto__chg--' + (chg >= 0 ? 'up' : 'down') + '">' + (chg >= 0 ? '▲' : '▼') +
+                    Math.abs(chg).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%</span>';
+                tickerEl.innerHTML = '<span><span class="crypto__sym crypto__btc">BTC</span> ' + fmtEUR(eur, 0) + chgHtml + '</span>';
+                tickerEl.classList.add('widget-pill--visible');
+            };
+            try {
+                const guardado = JSON.parse(localStorage.getItem(BTC_KEY) || 'null');
+                if (guardado && typeof guardado.eur === 'number') pintarBTC(guardado.eur, typeof guardado.chg === 'number' ? guardado.chg : null);
+            } catch (_) {}
             const loadCrypto = async () => {
                 if (cryptoInFlight || Date.now() - lastCryptoAt < 60000) return;
                 cryptoInFlight = true;
                 lastCryptoAt = Date.now();
                 try {
                     const d = await fetchJSON('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur&include_24hr_change=true');
-                    const parts = [];
-                    for (const [id, sym, cls, dec] of COINS) {
-                        const c = d && d[id];
-                        if (!c || typeof c.eur !== 'number') continue;
-                        const chg = typeof c.eur_24h_change === 'number' ? c.eur_24h_change : null;
-                        const chgHtml = chg === null ? '' :
-                            ' <span class="crypto__chg--' + (chg >= 0 ? 'up' : 'down') + '">' + (chg >= 0 ? '▲' : '▼') +
-                            Math.abs(chg).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%</span>';
-                        parts.push('<span><span class="crypto__sym ' + cls + '">' + sym + '</span> ' + fmtEUR(c.eur, dec) + chgHtml + '</span>');
-                    }
-                    if (!parts.length) return;
-                    tickerEl.innerHTML = parts.join('');
-                    tickerEl.classList.add('widget-pill--visible');
+                    const c = d && d.bitcoin;
+                    if (!c || typeof c.eur !== 'number') return;
+                    const chg = typeof c.eur_24h_change === 'number' ? c.eur_24h_change : null;
+                    pintarBTC(c.eur, chg);
+                    try { localStorage.setItem(BTC_KEY, JSON.stringify({ eur: c.eur, chg: chg, at: Date.now() })); } catch (_) {}
                 } catch (_) { /* rate-limit o sin red: se mantiene el último dato */ }
                 finally { cryptoInFlight = false; }
             };
@@ -2219,7 +2224,7 @@
 
 <!-- Ayuda ❓ (auditoría 27-12-2026): no toca datos ni gestos -->
 <style>
-#ah-btn{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;z-index:4000;width:42px;height:42px;border-radius:50%;border:1.5px solid rgba(255,255,255,.55);background:rgba(0,0,0,.72);font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#ah-btn{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;z-index:4000;width:44px;height:44px;border-radius:50%;border:1.5px solid rgba(255,255,255,.55);background:rgba(0,0,0,.72);font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center}
 #ah-btn:active{transform:scale(.94)}
 #ah-overlay{position:fixed;inset:0;z-index:6000;background:#000;color:#fff;overflow-y:auto;display:none;font-family:Inter,system-ui,sans-serif}
 #ah-overlay.ah-open{display:block}
@@ -2238,9 +2243,9 @@
 .ah-share{display:block;text-align:center;background:#25D366;color:#062b16;font-weight:800;border-radius:14px;padding:13px;margin-top:14px;text-decoration:none}
 mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 </style>
-<button type="button" id="ah-btn" aria-label="Ayuda de el Menú principal" aria-expanded="false">❓</button>
-<section id="ah-overlay" role="dialog" aria-modal="true" aria-label="Ayuda de el Menú principal" aria-hidden="true">
-<div class="ah-top"><button type="button" id="ah-close">‹ Volver</button><div class="ah-title">Ayuda de el Menú principal</div></div>
+<button type="button" id="ah-btn" aria-label="Ayuda del Menú principal" aria-expanded="false">❓</button>
+<section id="ah-overlay" role="dialog" aria-modal="true" aria-label="Ayuda del Menú principal" aria-hidden="true">
+<div class="ah-top"><button type="button" id="ah-close">‹ Volver</button><div class="ah-title">Ayuda del Menú principal</div></div>
 <div class="ah-body">
 <p>Soy aiDANaI, tu asistente virtual, y te explico esta aplicación en corto, claro y sin palabras raras. Tocar para mirar no rompe nada.</p>
 <div class="ah-tools" id="ah-tools">
@@ -2259,7 +2264,7 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 <h2 class="ah-seccion">🧭 Las nueve opciones</h2>
 <p>Agenda, cuentas y sus copias, calculadora, gimnasio y el Menú mini, cada una de su color arcoíris. Algunas se abren dentro del Menú y otras en pestaña nueva, según dónde vivan; en ambos casos vuelves con la burbuja o con atrás.</p>
 <h2 class="ah-seccion">🛟 Si algo se ve raro</h2>
-<p>Cierra y vuelve a abrir con conexión y mira que bajo la fecha ponga <strong>26.1</strong>. Si una aplicación no carga, espera unos segundos: puede ser la conexión. Esta versión 26.1 arregla fallos pequeños de la ayuda, del botón de vuelta de las aplicaciones abiertas dentro y de la memoria sin conexión; el Menú se ve y se usa igual.</p>
+<p>Cierra y vuelve a abrir con conexión y mira que bajo la fecha ponga <strong>26.0</strong>. Si una aplicación no carga, espera unos segundos: puede ser la conexión. Esta versión 26.0 corrige fallos pequeños de la ayuda y guarda el último precio de Bitcoin para enseñarlo aunque no haya conexión; el Menú se ve y se usa igual.</p>
 </div>
 </section>
 <script>
@@ -2302,7 +2307,7 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
     clearTimeout(apply._t);if(needle&&first)apply._t=setTimeout(function(){first.t.scrollIntoView({behavior:'smooth',block:'start'});},350);}
   search.addEventListener('input',function(){apply(search.value);});
   clear.addEventListener('click',function(){search.value='';apply('');try{search.focus({preventScroll:true});}catch(e){}});
-  if(share)share.href='https://wa.me/?text='+encodeURIComponent('Hola, te comparto la ayuda de el Menú principal de aiDANaI. Ábrela aquí y toca el ❓: https://danijdzg.github.io/aiDANaI/menu/');
+  if(share)share.href='https://wa.me/?text='+encodeURIComponent('Soy aiDANaI, tu asistente virtual. Te comparto la ayuda del Menú principal. Ábrela aquí y toca el ❓: https://danijdzg.github.io/aiDANaI/menu/');
 })();
 </script>
 </body>
