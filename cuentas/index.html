@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.7 · 29-12-2026';
+    window.APP_VERSION = '26.0 · 30-12-2026';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -3055,7 +3055,7 @@ DN
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.7 · 29-12-2026</div>
+        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:13px; font-weight:600; letter-spacing:0.5px; color:#777;">aiDANaI-Ctas · 26.0 · 30-12-2026</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -8785,15 +8785,21 @@ try {
     if (modoActual === 'traspaso') {
         if (!cuentaDestino) throw new Error("Selecciona CUENTA DESTINO");
         if (cuentaOrigen === cuentaDestino) throw new Error("Origen y Destino iguales");
+        // 26.0: las dos patas llevan el beneficiario elegido; si no hay
+        // uno válido, D/N/DN según el usuario activo. Así DN no se parte
+        // en D en una pata y N en la otra.
+        const benefTraspaso = ['D', 'N', 'DN'].includes(benefManual)
+            ? benefManual
+            : window.beneficiarioTraspasoPorDefecto();
         movimientosParaLocal.push({
             id: generarID(), fecha: fechaFormateada, cuenta: cuentaOrigen, concepto: "TRASPASO",
             importe: -importeNum, descripcion: `>> A: ${cuentaDestino} | ${desc}`,
-            beneficiario: detectarDueno(cuentaOrigen), tipo: 'traspaso', ts: timestampInterno
+            beneficiario: benefTraspaso, tipo: 'traspaso', ts: timestampInterno
         });
         movimientosParaLocal.push({
             id: generarID(), fecha: fechaFormateada, cuenta: cuentaDestino, concepto: "TRASPASO",
             importe: importeNum, descripcion: `<< DE: ${cuentaOrigen} | ${desc}`,
-            beneficiario: detectarDueno(cuentaDestino), tipo: 'traspaso', ts: timestampInterno
+            beneficiario: benefTraspaso, tipo: 'traspaso', ts: timestampInterno
         });
     }
     // 🅱️ GASTO O INGRESO
@@ -9421,6 +9427,27 @@ window.ChartManager.attachResizeObserver(container, 'cuenta-evolucion');
 // =========================================================
 // LÓGICA DE ACCESO DIRECTO (NEON COCKPIT)
 // =========================================================
+// 26.0: beneficiario por defecto de un traspaso según el usuario activo:
+// Dani = D, Norma = N y Dani y Norma (todos) = DN.
+window.beneficiarioTraspasoPorDefecto = function() {
+    const usuario = window.filtroUsuarioActual || 'todos';
+    return (usuario === 'D' || usuario === 'N') ? usuario : 'DN';
+};
+window.aplicarBeneficiarioTraspasoPorDefecto = function() {
+    const selBen = document.getElementById('m-beneficiario');
+    if (!selBen) return '';
+    const valor = window.beneficiarioTraspasoPorDefecto();
+    selBen.value = valor;
+    if (selBen.value !== valor) {
+        const opt = document.createElement('option');
+        opt.value = valor;
+        opt.text = valor;
+        selBen.appendChild(opt);
+        selBen.value = valor;
+    }
+    delete selBen.dataset.manual;
+    return valor;
+};
 function accionFab(tipo) {
     // 1. Limpiamos datos residuales antes de abrir
     if (typeof abrirModal === 'function') abrirModal();
@@ -9463,6 +9490,7 @@ function accionFab(tipo) {
         if (btnAction) btnAction.innerText = "EJECUTAR TRASPASO";
         if (lblOrigen) lblOrigen.innerText = "DESDE";
         if (inputDesc && !inputDesc.value) inputDesc.value = "Traspaso";
+        window.aplicarBeneficiarioTraspasoPorDefecto();
 
         // Autocompletado de cuentas para traspaso
         const selectOrigen = document.getElementById('m-cuenta');
@@ -11638,11 +11666,21 @@ window.detectarMagia = function(texto) {
         if (selCuenta && selBen) {
             const cuentaID = selCuenta.value.toUpperCase();
             let dueno = "";
-            if (cuentaID.startsWith("D-")) dueno = "D";
+            if (window.modoTransaccionActual === 'traspaso') {
+                // 26.0: manda el usuario activo (D/N/DN), no la cuenta.
+                dueno = window.beneficiarioTraspasoPorDefecto();
+            } else if (cuentaID.startsWith("D-")) dueno = "D";
             else if (cuentaID.startsWith("N-")) dueno = "N";
             else if (cuentaID.startsWith("C-")) dueno = "DN";
             if (dueno && !selBen.dataset.manual) { // v21
                 selBen.value = dueno;
+                if (selBen.value !== dueno) {
+                    const opt = document.createElement('option');
+                    opt.value = dueno;
+                    opt.text = dueno;
+                    selBen.appendChild(opt);
+                    selBen.value = dueno;
+                }
                 selBen.style.backgroundColor = "rgba(255, 214, 10, 0.2)";
                 setTimeout(() => selBen.style.backgroundColor = "", 600);
             }
@@ -11776,7 +11814,12 @@ window.guardarComoRecurrenteUnificado = async function() {
     const cta = document.getElementById('m-cuenta').value;
     const ctaDest = document.getElementById('m-cuenta-destino') ? document.getElementById('m-cuenta-destino').value : '';
     const conc = document.getElementById('m-concepto').value;
-    const benef = document.getElementById('m-beneficiario').value;
+    let benef = document.getElementById('m-beneficiario').value;
+    // 26.0: una regla de traspaso guarda D/N/DN según el usuario activo
+    // si el campo no trae ya uno de esos tres valores.
+    if ((window.modoTransaccionActual || '') === 'traspaso' && !['D', 'N', 'DN'].includes(String(benef || '').toUpperCase().trim())) {
+        benef = window.beneficiarioTraspasoPorDefecto();
+    }
     const desc = document.getElementById('m-desc').value;
     const frec = document.getElementById('m-frecuencia-recurrente').value;
     
@@ -11892,6 +11935,8 @@ window._agregarDesdeRecurrenteInterno = async function(regla, fechaPrevista, _fe
 
     // 3. Lógica divisoria: Traspaso (2 movs) vs Gasto/Ingreso (1 mov)
     if (tipoReglaLimpio === 'traspaso' && destinoLimpio.length > 1) {
+        const benefRegla = String(regla.beneficiario || '').toUpperCase().trim();
+        const benefTraspasoFijo = ['D', 'N', 'DN'].includes(benefRegla) ? benefRegla : '';
         // Movimiento 1: El dinero sale (Origen)
         movimientosAGuardar.push({
             // v22: id determinista regla+fecha: reintentar o añadirlo
@@ -11902,7 +11947,7 @@ window._agregarDesdeRecurrenteInterno = async function(regla, fechaPrevista, _fe
             concepto: regla.concepto,
             importe: -Math.abs(regla.importe), // Negativo
             descripcion: `>> A: ${destinoLimpio} | ${regla.descripcion || ''}`,
-            beneficiario: detectarDueno(regla.cuenta),
+            beneficiario: benefTraspasoFijo || detectarDueno(regla.cuenta),
             ts: tsOperacion,
             tipo: 'traspaso'
         });
@@ -11915,7 +11960,7 @@ window._agregarDesdeRecurrenteInterno = async function(regla, fechaPrevista, _fe
             concepto: regla.concepto,
             importe: Math.abs(regla.importe), // Positivo
             descripcion: `<< DE: ${regla.cuenta} | ${regla.descripcion || ''}`,
-            beneficiario: detectarDueno(destinoLimpio),
+            beneficiario: benefTraspasoFijo || detectarDueno(destinoLimpio),
             ts: tsOperacion,
             tipo: 'traspaso'
         });
