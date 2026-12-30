@@ -1,5 +1,5 @@
-// sw.js — aiDANaI-Agenda 26.1 (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-26-1-20261227';
+// sw.js — aiDANaI-Agenda 26.0 (publicada en buscar/: su alcance es esa carpeta)
+const CACHE_NAME = 'aidanai-agenda-26-0-20261230';
 const CACHE_URLS = [
     './index.html',
     './manifest.json',
