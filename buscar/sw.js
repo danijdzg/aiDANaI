@@ -1,9 +1,12 @@
-// sw.js — aiDANaI-Agenda 26.1 (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-26-1-20261231';
+// sw.js — aiDANaI-Agenda 26.2 (publicada en buscar/: su alcance es esa carpeta)
+const CACHE_NAME = 'aidanai-agenda-26-2-20261231';
 const CACHE_URLS = [
     './index.html',
     './manifest.json',
     './favicon.ico',
+    './icon-192.png',
+    './icon-512.png',
+    './icon-maskable-512.png',
     'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
     'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js'
 ];
