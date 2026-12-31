@@ -1,5 +1,5 @@
-// sw.js — aiDANaI-Agenda 26.2 (publicada en buscar/: su alcance es esa carpeta)
-const CACHE_NAME = 'aidanai-agenda-26-2-20261231';
+// sw.js — aiDANaI-Agenda 26.4 (publicada en buscar/: su alcance es esa carpeta)
+const CACHE_NAME = 'aidanai-agenda-26-4-20261231';
 const CACHE_URLS = [
     './index.html',
     './manifest.json',
@@ -44,7 +44,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
     if (e.request.method !== 'GET') return;
     const url = new URL(e.request.url);
-    // Microsoft y Graph nunca se cachean: datos y sesión siempre frescos.
+    // Microsoft, Graph y Google (GIS y Calendar API) nunca se cachean: datos y sesión siempre frescos.
     // De otros orígenes solo los CDN precargados conocidos.
     const propio = url.origin === self.location.origin &&
         url.pathname.startsWith(new URL('./', self.location.href).pathname);
