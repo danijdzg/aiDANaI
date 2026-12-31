@@ -4,19 +4,25 @@ const CACHE_URLS = [
     './index.html',
     './manifest.json',
     './favicon.ico',
-    './icon-192.png',
-    './icon-512.png',
-    './icon-maskable-512.png',
     'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
     'https://alcdn.msauth.net/browser/2.30.0/js/msal-browser.min.js'
 ];
 const CDN_PERMITIDOS = new Set(CACHE_URLS.filter(u => u.startsWith('https://')));
 
+// 26.2: ninguna espera de red del SW es infinita (red lenta o cautiva
+// no debe dejar la Agenda sin abrir teniendo copia en caché).
+function fetchConLimite(url, opciones, ms) {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const t = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+    return fetch(url, ctrl ? { ...(opciones || {}), signal: ctrl.signal } : opciones)
+        .finally(() => { if (t) clearTimeout(t); });
+}
+
 self.addEventListener('install', e => {
     e.waitUntil(
         caches.open(CACHE_NAME).then(cache =>
             Promise.allSettled(CACHE_URLS.map(url =>
-                fetch(url, { cache: 'reload' }).then(res => {
+                fetchConLimite(url, { cache: 'reload' }, 15000).then(res => {
                     if (res && (res.status === 200 || res.type === 'opaque')) return cache.put(url, res);
                 }).catch(() => {})
             ))
@@ -45,13 +51,22 @@ self.addEventListener('fetch', e => {
     if (!propio && !CDN_PERMITIDOS.has(e.request.url)) return;
 
     if (e.request.mode === 'navigate') {
+        // Red primero, pero si tarda más de 4,5 s se abre la copia en
+        // caché y la red sigue actualizándola por detrás.
+        const red = fetch(e.request).then(res => {
+            if (res && res.status === 200) {
+                const copia = res.clone();
+                caches.open(CACHE_NAME).then(c => c.put('./index.html', copia)).catch(() => {});
+            }
+            return res;
+        });
+        e.waitUntil(red.catch(() => {}));
+        const limite = new Promise(res => setTimeout(() => res(null), 4500));
         e.respondWith(
-            fetch(e.request).then(res => {
-                if (res && res.status === 200) {
-                    const copia = res.clone();
-                    e.waitUntil(caches.open(CACHE_NAME).then(c => c.put('./index.html', copia)));
-                }
-                return res;
+            Promise.race([red, limite]).then(res => {
+                if (res) return res;
+                return caches.open(CACHE_NAME).then(c => c.match('./index.html'))
+                    .then(r => r || red);
             }).catch(() =>
                 caches.open(CACHE_NAME).then(c => c.match('./index.html'))
                     .then(r => r || new Response('Sin conexión', { status: 503 }))
