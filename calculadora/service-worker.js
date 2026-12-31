@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-calc-26-1-20261230';
+const CACHE_NAME = 'aidanai-calc-26-2-20261231';
 const CACHE_PREFIX = 'aidanai-calc-';
 const ASSETS = ['index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'icon-bonsai.png'];
 
@@ -30,29 +30,33 @@ self.addEventListener('fetch', e => {
     if (!url.pathname.startsWith(scope)) return;
     const isIndex = url.pathname === scope || url.pathname === scope + 'index.html';
     if (isIndex) {
-        e.respondWith((async () => {
-            const cache = await caches.open(CACHE_NAME);
-            const cached = await cache.match('index.html');
+        const trabajo = (async () => {
+            let cache = null, cached = null;
+            try { cache = await caches.open(CACHE_NAME); cached = await cache.match('index.html'); } catch (err) {}
             const red = fetch(new URL('index.html', self.location.href), { cache: 'no-cache' })
-                .then(res => {
-                    if (res.ok) { e.waitUntil(cache.put('index.html', res.clone())); return res; }
+                .then(async res => {
+                    if (res.ok) { if (cache) { try { await cache.put('index.html', res.clone()); } catch (err) {} } return res; }
                     return cached || res;
                 });
             if (!cached) return red;
             const espera = new Promise(resolve => setTimeout(() => resolve(cached), 3000));
             return Promise.race([red.catch(() => cached), espera]);
-        })());
+        })();
+        e.waitUntil(trabajo.catch(() => {}));
+        e.respondWith(trabajo);
         return;
     }
-    e.respondWith((async () => {
-        const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(e.request, { ignoreSearch: true });
+    const trabajo = (async () => {
+        let cache = null, cached = null;
+        try { cache = await caches.open(CACHE_NAME); cached = await cache.match(e.request, { ignoreSearch: true }); } catch (err) {}
         const red = fetch(e.request, { cache: 'no-cache' })
-            .then(res => {
-                if (res.ok) e.waitUntil(cache.put(e.request, res.clone()));
+            .then(async res => {
+                if (res.ok && cache) { try { await cache.put(e.request, res.clone()); } catch (err) {} }
                 return res;
             })
             .catch(err => { if (cached) return cached; throw err; });
         return cached || red;
-    })());
+    })();
+    e.waitUntil(trabajo.catch(() => {}));
+    e.respondWith(trabajo);
 });
