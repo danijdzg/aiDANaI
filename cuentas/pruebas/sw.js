@@ -14,7 +14,7 @@ const CARPETA_SCOPE = (function() {
     } catch (e) { return 'raiz'; }
 })();
 const CACHE_PREFIX = 'aidanai-cuentas-' + CARPETA_SCOPE + '-';
-const CACHE_NAME = CACHE_PREFIX + '26-2-20261231'; // 26.2: caché nueva y única para que el móvil coja la versión nueva
+const CACHE_NAME = CACHE_PREFIX + '26-3-20270101'; // 26.3: caché nueva y única para que el móvil coja la versión nueva
 const CACHE_URLS = [
     './', 
     './index.html', 
