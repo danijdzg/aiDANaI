@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.4 · 02-01-2027';
+    window.APP_VERSION = '26.5 · 02-01-2027';
     window._MODO_PRUEBAS = true; // v28: solo pruebas, réplica propia
     window._EXCEL_ORIGINAL = 'aidanai-ctas.xlsx';
     window._EXCEL_REPLICA = 'aidanai-ctas-pruebas.xlsx';
@@ -5385,13 +5385,17 @@ window.irPestana = function(pestanaId) {
 // ==========================================
 window.notify = function(mensaje, tipo = 'info', accion) {
 const tipoNorm = { ok: 'success', err: 'error', normal: 'info' }[tipo] || tipo;
-// 26.2 · Actualización de datos en silencio: nada de banda ni toasts
-// de progreso o éxito de sincronización/guardado/carga. Lo dice la
-// pastilla (Actualizando… en naranja; ✓ hora en verde solo tras
-// confirmación real de OneDrive). Errores, conflictos, anti-vaciado
-// y sesión caducada (warning/error) se quedan, accionables.
+// 26.5 · Silencio total de actualización/sincronización (pedido por
+// Dani): ningún toast, banda ni popup informativo de «sincronizando»,
+// «guardado», «datos actualizados», «copia creada», «precios
+// actualizados» o «conectado». El estado ya se ve en el encabezado:
+// pastilla Actualizando… en naranja, ✓ hora en verde solo tras
+// confirmación real de OneDrive, Pendiente/copia en amarillo.
+// Errores, conflictos, anti-vaciado, sesión caducada y decisiones
+// (warning/error) se quedan, accionables. El PIN se conserva: es
+// confirmación de una acción de seguridad, no estado de sync.
 const _msg262 = String(mensaje || '');
-const _esSync262 = /sincroniz|guardando|guardado en onedrive|datos actualizados|pendientes sincronizados|conectado a la nube|conexión restaurada|descargando|fusionando datos|leyendo archivo|archivo local cargado|hay datos nuevos pendientes|sin conexión: sigues|conectando|abriendo .*onedrive|abriendo inicio de sesión/i.test(_msg262);
+const _esSync262 = !/\bpin\b/i.test(_msg262) && /sincroniz|guardando|guardado( en onedrive| con éxito)?\s*$|guardado en onedrive|datos actualizados|pendientes sincronizados|conectado a la nube|conexión restaurada|descargando|fusionando datos|leyendo archivo|archivo local cargado|hay datos nuevos pendientes|sin conexión: sigues|conectando|abriendo .*onedrive|abriendo inicio de sesión|copia creada|copia cifrada guardada|backup completo descargado|se queda la versión de onedrive|recargando los datos de onedrive|precios?[^.]*actualizados?|ya estaban al día|datos al día|actualización (de la app )?(disponible|lista)|nueva versión|toca para actualizar/i.test(_msg262);
 if (tipoNorm === 'loading' || ((tipoNorm === 'success' || tipoNorm === 'info') && _esSync262)) {
     if (_esSync262) {
         const _p262 = document.getElementById('pastilla-guardado');
@@ -5402,30 +5406,6 @@ if (tipoNorm === 'loading' || ((tipoNorm === 'success' || tipoNorm === 'info') &
     return;
 }
 window.estadoConexion = navigator.onLine ? tipoNorm : 'error';
-// 26.3 (23): «loading» ya no es invisible. Se ve una banda fija
-// «Sincronizando…»/mensaje mientras dura, y se apaga al llegar el
-// aviso siguiente (éxito/error) o a los 30 s como máximo.
-if (tipoNorm === 'loading') {
-    let banda = document.getElementById('banda-sincronizando');
-    if (!banda) {
-        banda = document.createElement('div');
-        banda.id = 'banda-sincronizando';
-        banda.setAttribute('role', 'status'); banda.setAttribute('aria-live', 'polite');
-        banda.style.cssText = 'position:fixed;top:calc(60px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:99997;background:rgba(10,10,14,.95);color:#FFD60A;border:1.5px solid #FFD60A;border-radius:999px;padding:10px 18px;font-size:16px;font-weight:800;max-width:92vw;text-align:center;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.6);';
-        document.body.appendChild(banda);
-    }
-    banda.textContent = '⏳ ' + String(mensaje || 'Sincronizando…');
-    banda.style.display = 'block';
-    clearTimeout(window._bandaSyncTimer);
-    window._bandaSyncTimer = setTimeout(() => { banda.style.display = 'none'; }, 30000);
-    if (window.AppState) window.AppState.actualizarSemaforo('cargando');
-    return;
-}
-(function apagarBanda() {
-    const banda = document.getElementById('banda-sincronizando');
-    if (banda) banda.style.display = 'none';
-    clearTimeout(window._bandaSyncTimer);
-})();
 // 26.3 (23): cola de avisos. Máximo 2 visibles; el resto espera en
 // orden y sale cuando se cierra uno. Nada se tapa ni se pierde, y
 // el mismo aviso repetido seguido no se duplica.
@@ -6495,6 +6475,9 @@ window.pasaFiltroPropietario = function(m) {
 // ============================================================
 // Secuestramos la alerta nativa y la convertimos en una notificación no intrusiva
 window.alert = function(mensaje) {
+    // 26.5: los avisos informativos de actualización/sincronización
+    // no salen ni por alert(); el estado se ve en el encabezado.
+    if (/sincroniz|guardado en onedrive|datos actualizados|conectado a la nube|descargando|nueva versión|toca para actualizar/i.test(String(mensaje || ''))) return;
     // 1. Crear el contenedor maestro de notificaciones si no existe
     let toastContainer = document.getElementById('fintech-toast-container');
     if (!toastContainer) {
@@ -6677,8 +6660,6 @@ window.conMutexSync = function(nombre, fn) {
         finally {
             window._mutexSyncOcupado = false;
             window._syncEnCurso = '';
-            const banda = document.getElementById('banda-sincronizando');
-            if (banda) banda.style.display = 'none';
             if (window.AppState) window.AppState.actualizarSemaforo(
                 window.AppState.hayPendientes() ? 'amarillo' : 'verde');
         }
@@ -16003,29 +15984,8 @@ if ('serviceWorker' in navigator) {
             window.location.reload();
         }
     });
-    navigator.serviceWorker.ready.then(reg => {
-        const mostrarAvisoActualizacion = (worker) => {
-            if (!worker || document.getElementById('aidanai-update-banner')) return;
-            const notifUpdate = document.createElement('div');
-            notifUpdate.id = 'aidanai-update-banner';
-            notifUpdate.style.cssText = 'position:fixed; bottom:30px; left:50%; transform:translateX(-50%); background:#0a84ff; color:white; padding:12px 24px; border-radius:30px; box-shadow:0 10px 25px rgba(10,132,255,0.5); z-index:100000; display:flex; align-items:center; gap:10px; font-weight:bold; cursor:pointer; font-size:16px; white-space:nowrap;';
-            notifUpdate.innerHTML = '<span class="material-icons">system_update</span> Toca para actualizar App';
-            notifUpdate.onclick = () => { worker.postMessage({ type: 'SKIP_WAITING' }); };
-            document.body.appendChild(notifUpdate);
-        };
-        if (reg.waiting && navigator.serviceWorker.controller) {
-            mostrarAvisoActualizacion(reg.waiting);
-        }
-        reg.addEventListener('updatefound', () => {
-            const newWorker = reg.installing;
-            if (!newWorker) return;
-            newWorker.addEventListener('statechange', () => {
-                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                    mostrarAvisoActualizacion(newWorker);
-                }
-            });
-        });
-    });
+    // 26.5: sin cartel «Toca para actualizar App». La versión nueva
+    // se aplica sola al cerrar y reabrir la app, sin popup ninguno.
 }
 (function() {
     'use strict';
@@ -17112,6 +17072,16 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <p>Fíjate en la cajita de aquí arriba, aiDANaI: es el <strong>buscador de la ayuda</strong>. Escribe una palabra —«réplica», «huella», «cartera», sin preocuparte por las tildes— y te llevo directa al primer tema que habla de eso, con tu palabra pintada de amarillo. Para volver a ver la ayuda entera, toca la ✕ roja grande junto al buscador. Debajo tienes el <strong>índice</strong> con botones para saltar a cada tema, y un botón verde para <strong>compartir esta ayuda por WhatsApp</strong>. Así no tienes que leértela entera cada vez.</p>
 <blockquote>🧪 Tu frase mágica, aiDANaI: «En pruebas guardo en la réplica y el original no se toca». Si ves la pastilla amarilla «🧪 PRUEBA · réplica», estás en el laboratorio.</blockquote>
 
+<h2 class="cta-help-seccion">✨ Novedades de esta 26.5: sin mensajitos de actualización</h2>
+<p>aiDANaI, en esta copia 🧪 PRUEBA se acabaron los cartelitos flotantes de «sincronizando…», «guardado», «datos actualizados» y «toca para actualizar», igual que en Cuentas.</p>
+<ul>
+<li><strong>El estado se mira arriba, en el encabezado:</strong> la pastilla dice <strong>«Actualizando…»</strong> en naranja mientras trabaja, <strong>✓ verde con la hora</strong> cuando está guardado de verdad en la réplica de OneDrive, y <strong>«Pendiente»</strong> o <strong>«📱 copia»</strong> en amarillo si aún falta subir algo.</li>
+<li><strong>Si tocas la pastilla</strong> verás el centro de sincronización con el detalle, como siempre.</li>
+<li><strong>Solo saldrá un mensaje si hace falta hacer algo:</strong> un error al guardar, un conflicto para elegir, o volver a conectar la sesión.</li>
+<li><strong>La versión nueva de la app</strong> se aplica sola al cerrar y reabrir, sin cartel.</li>
+<li>La versión es la <strong>26.5</strong>. Datos, réplica, PIN y huella de pruebas quedan como estaban; el Excel original sigue solo de lectura.</li>
+</ul>
+
 <h2 class="cta-help-seccion">✨ Novedades de la 26.4: el desglose, mucho más vistoso</h2>
 <p>aiDANaI, en <strong>⚖️ CUENTAS CLARAS</strong>, al tocar <strong>D HA PAGADO</strong> o <strong>N HA PAGADO</strong>, el desglose ahora se ve de un vistazo: arriba, cuánto ha aportado cada uno ese mes, con sus movimientos, lo pagado y los reembolsos; después el <strong>📊 resumen por conceptos</strong>, ordenado de mayor a menor, con una barrita de colores, el total en euros, cuántos movimientos son y qué parte del mes es cada concepto; y debajo, los <strong>🧾 movimientos</strong> en tarjetitas de colores: rojo lo pagado, verde los reembolsos, con su fecha y su cuenta. En el <strong>balance conjunto</strong> verás lo mismo de D y de N, lado a lado. Es solo presentación: los totales cuadran igual que antes y aquí se prueba en la réplica 🧪, el original no se toca. La versión es la <strong>26.4</strong>, en pequeño abajo a la derecha en Ajustes.</p>
 
@@ -17157,7 +17127,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>PIN de 4 números, más fuerte por dentro:</strong> no hay que pasar a 6; la protección se endureció y se migra sola al entrar.</li>
 <li><strong>Fijos trimestral y semestral:</strong> ya se pueden crear y avanzan de verdad. En la pestaña fijos tienes el <strong>calendario de próximos 12 meses</strong> con la previsión de saldo. Un fijo del día 31 vuelve al 31 tras febrero.</li>
 <li><strong>Precio BTC:</strong> sigue siendo el único automático; el resto, manual en euros. Si el precio de pantalla aún no se guardó, verás «⚠️ Precio BTC sin guardar». Si vendes toda la cartera, el histórico apunta el 0.</li>
-<li><strong>Atrás y avisos:</strong> el botón atrás cierra cualquier ventana abierta, una a una. Los avisos salen en cola sin taparse y «Sincronizando…» se ve mientras dura.</li>
+<li><strong>Atrás y avisos:</strong> el botón atrás cierra cualquier ventana abierta, una a una. Los avisos salen en cola sin taparse; el estado de guardado se ve en la pastilla del encabezado, sin cartelitos de sincronización.</li>
 <li><strong>Cabecera y botones:</strong> botones grandes de 44px que no se tapan a 393 ni 412px, textos y números a 16px. La carpeta/modo local y guardar están ahora dentro de Sincronización (toca la pastilla).</li>
 <li>La versión es la <strong>26.1</strong>, en pequeño abajo a la derecha en Ajustes. PIN y huella siguen siendo propios de pruebas, como en la 26.2.</li>
 </ul>

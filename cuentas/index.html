@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.4 · 02-01-2027';
+    window.APP_VERSION = '26.5 · 02-01-2027';
     // ⚡ v34 · ACCIÓN DE ENTRADA «nuevo-gasto» (desde Todo/Mini o sola):
     // ?volver=todo&accion=nuevo-gasto (o solo ?accion=nuevo-gasto) deja
     // la acción pendiente EN MEMORIA y borra solo «accion» de la URL al
@@ -5260,13 +5260,17 @@ window.irPestana = function(pestanaId) {
 // ==========================================
 window.notify = function(mensaje, tipo = 'info', accion) {
 const tipoNorm = { ok: 'success', err: 'error', normal: 'info' }[tipo] || tipo;
-// 26.2 · Actualización de datos en silencio: nada de banda ni toasts
-// de progreso o éxito de sincronización/guardado/carga. Lo dice la
-// pastilla (Actualizando… en naranja; ✓ hora en verde solo tras
-// confirmación real de OneDrive). Errores, conflictos, anti-vaciado
-// y sesión caducada (warning/error) se quedan, accionables.
+// 26.5 · Silencio total de actualización/sincronización (pedido por
+// Dani): ningún toast, banda ni popup informativo de «sincronizando»,
+// «guardado», «datos actualizados», «copia creada», «precios
+// actualizados» o «conectado». El estado ya se ve en el encabezado:
+// pastilla Actualizando… en naranja, ✓ hora en verde solo tras
+// confirmación real de OneDrive, Pendiente/copia en amarillo.
+// Errores, conflictos, anti-vaciado, sesión caducada y decisiones
+// (warning/error) se quedan, accionables. El PIN se conserva: es
+// confirmación de una acción de seguridad, no estado de sync.
 const _msg262 = String(mensaje || '');
-const _esSync262 = /sincroniz|guardando|guardado en onedrive|datos actualizados|pendientes sincronizados|conectado a la nube|conexión restaurada|descargando|fusionando datos|leyendo archivo|archivo local cargado|hay datos nuevos pendientes|sin conexión: sigues|conectando|abriendo .*onedrive|abriendo inicio de sesión/i.test(_msg262);
+const _esSync262 = !/\bpin\b/i.test(_msg262) && /sincroniz|guardando|guardado( en onedrive| con éxito)?\s*$|guardado en onedrive|datos actualizados|pendientes sincronizados|conectado a la nube|conexión restaurada|descargando|fusionando datos|leyendo archivo|archivo local cargado|hay datos nuevos pendientes|sin conexión: sigues|conectando|abriendo .*onedrive|abriendo inicio de sesión|copia creada|copia cifrada guardada|backup completo descargado|se queda la versión de onedrive|recargando los datos de onedrive|precios?[^.]*actualizados?|ya estaban al día|datos al día|actualización (de la app )?(disponible|lista)|nueva versión|toca para actualizar/i.test(_msg262);
 if (tipoNorm === 'loading' || ((tipoNorm === 'success' || tipoNorm === 'info') && _esSync262)) {
     if (_esSync262) {
         const _p262 = document.getElementById('pastilla-guardado');
@@ -5287,46 +5291,13 @@ if (!container) {
 }
 // 26.3 · Cola de avisos: máximo 3 visibles a la vez; el resto espera
 // su turno en vez de taparse unos a otros. Los repetidos seguidos se
-// funden en uno. El aviso de carga («Sincronizando…», «Guardando…»)
-// es uno solo, visible, y se retira al llegar el resultado o a los
-// 20 s si nadie lo cierra.
+// funden en uno. (26.5: ya no hay aviso de carga ni banda.)
 const _cola = window._colaToasts263 = window._colaToasts263 || [];
 const _visibles = () => container.querySelectorAll('.toast').length;
 const _quitarCarga = () => {
     const carga = container.querySelector('.toast-loading-263');
     if (carga) { carga.classList.remove('show'); setTimeout(() => carga.remove(), 250); }
 };
-if (tipoNorm === 'loading') {
-    let banda = document.getElementById('banda-sincronizando');
-    if (!banda) {
-        banda = document.createElement('div');
-        banda.id = 'banda-sincronizando';
-        banda.setAttribute('role', 'status'); banda.setAttribute('aria-live', 'polite');
-        banda.style.cssText = 'position:fixed;top:calc(60px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:99997;background:rgba(10,10,14,.95);color:#FFD60A;border:1.5px solid #FFD60A;border-radius:999px;padding:10px 18px;font-size:13px;font-weight:800;max-width:92vw;text-align:center;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.6);';
-        document.body.appendChild(banda);
-    }
-    banda.textContent = '⏳ ' + String(mensaje || 'Sincronizando…');
-    banda.style.display = 'block';
-    clearTimeout(window._bandaSyncTimer);
-    window._bandaSyncTimer = setTimeout(() => { banda.style.display = 'none'; }, 30000);
-    _quitarCarga();
-    const t = document.createElement('div');
-    t.className = 'toast info toast-loading-263';
-    t.setAttribute('role', 'status');
-    const sp = document.createElement('span');
-    sp.textContent = '⏳ ' + mensaje;
-    sp.style.flex = '1';
-    t.appendChild(sp);
-    container.appendChild(t);
-    setTimeout(() => t.classList.add('show'), 10);
-    clearTimeout(window._timerCarga263);
-    window._timerCarga263 = setTimeout(_quitarCarga, 20000);
-    return;
-}
-_quitarCarga();
-clearTimeout(window._timerCarga263);
-(function(){ const b=document.getElementById('banda-sincronizando');
-  if(b) b.style.display='none'; clearTimeout(window._bandaSyncTimer); })();
 if (_cola.some(q => q.mensaje === mensaje && q.tipoNorm === tipoNorm) ||
     Array.from(container.querySelectorAll('.toast span')).some(sp => sp.textContent === mensaje)) return;
 if (_visibles() >= 3) { _cola.push({ mensaje, tipoNorm, accion }); return; }
@@ -6392,6 +6363,9 @@ window.pasaFiltroPropietario = function(m) {
 // ============================================================
 // Secuestramos la alerta nativa y la convertimos en una notificación no intrusiva
 window.alert = function(mensaje) {
+    // 26.5: los avisos informativos de actualización/sincronización
+    // no salen ni por alert(); el estado se ve en el encabezado.
+    if (/sincroniz|guardado en onedrive|datos actualizados|conectado a la nube|descargando|nueva versión|toca para actualizar/i.test(String(mensaje || ''))) return;
     // 1. Crear el contenedor maestro de notificaciones si no existe
     let toastContainer = document.getElementById('fintech-toast-container');
     if (!toastContainer) {
@@ -6571,8 +6545,6 @@ window.conMutexSync = function(nombre, fn) {
         finally {
             window._mutexSyncOcupado = false;
             window._syncEnCurso = '';
-            const banda = document.getElementById('banda-sincronizando');
-            if (banda) banda.style.display = 'none';
             if (window.AppState) window.AppState.actualizarSemaforo(
                 window.AppState.hayPendientes() ? 'amarillo' : 'verde');
         }
@@ -15502,29 +15474,8 @@ if ('serviceWorker' in navigator) {
             window.location.reload();
         }
     });
-    navigator.serviceWorker.ready.then(reg => {
-        const mostrarAvisoActualizacion = (worker) => {
-            if (!worker || document.getElementById('aidanai-update-banner')) return;
-            const notifUpdate = document.createElement('div');
-            notifUpdate.id = 'aidanai-update-banner';
-            notifUpdate.style.cssText = 'position:fixed; bottom:30px; left:50%; transform:translateX(-50%); background:#0a84ff; color:white; padding:12px 24px; border-radius:30px; box-shadow:0 10px 25px rgba(10,132,255,0.5); z-index:100000; display:flex; align-items:center; gap:10px; font-weight:bold; cursor:pointer; font-size:13px; white-space:nowrap;';
-            notifUpdate.innerHTML = '<span class="material-icons">system_update</span> Toca para actualizar App';
-            notifUpdate.onclick = () => { worker.postMessage({ type: 'SKIP_WAITING' }); };
-            document.body.appendChild(notifUpdate);
-        };
-        if (reg.waiting && navigator.serviceWorker.controller) {
-            mostrarAvisoActualizacion(reg.waiting);
-        }
-        reg.addEventListener('updatefound', () => {
-            const newWorker = reg.installing;
-            if (!newWorker) return;
-            newWorker.addEventListener('statechange', () => {
-                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                    mostrarAvisoActualizacion(newWorker);
-                }
-            });
-        });
-    });
+    // 26.5: sin cartel «Toca para actualizar App». La versión nueva
+    // se aplica sola al cerrar y reabrir la app, sin popup ninguno.
 }
 (function() {
     'use strict';
@@ -16650,6 +16601,16 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <p>Fíjate en la cajita de aquí arriba: es mi <strong>buscador de la ayuda</strong>. Escribe una palabra —«gasto», «huella», «cartera», sin preocuparte por las tildes— y te llevaré directa al primer tema que habla de eso, con tu palabra pintada de amarillo. Para volver a ver la ayuda entera, toca la ✕ roja grande junto al buscador. Debajo tienes el <strong>índice</strong> con botones para saltar a cada tema, y un botón verde para <strong>compartir esta ayuda por WhatsApp</strong>. Así no tienes que leértela entera cada vez, campeona.</p>
 <blockquote>💛 Tu frase mágica, Norma: «La pastilla verde me dice que todo está guardado». Si arriba ves el ✓ verde con la hora, tus números están a salvo en OneDrive y puedes estar tranquila.</blockquote>
 
+<h2 class="cta-help-seccion">✨ Novedades de esta 26.5: sin mensajitos de actualización</h2>
+<p>Norma, se acabaron los cartelitos flotantes de «sincronizando…», «guardado», «datos actualizados» y «toca para actualizar». Ya no tapan la pantalla ni hay que esperar a que se vayan. 💛</p>
+<ul>
+<li><strong>El estado se mira arriba, en el encabezado:</strong> la pastilla dice <strong>«Actualizando…»</strong> en naranja mientras trabaja, <strong>✓ verde con la hora</strong> cuando está guardado de verdad en OneDrive, y <strong>«Pendiente»</strong> o <strong>«📱 copia»</strong> en amarillo si aún falta subir algo o estás con la copia del móvil.</li>
+<li><strong>Si tocas la pastilla</strong> verás el centro de sincronización con el detalle, como siempre: eso lo abres tú cuando quieres.</li>
+<li><strong>Solo saldrá un mensaje si hace falta que hagas algo:</strong> un error al guardar, un conflicto para elegir, o volver a conectar la sesión. Eso no se ha quitado.</li>
+<li><strong>La versión nueva de la app</strong> se aplica sola al cerrar y reabrir, sin cartel.</li>
+<li>La versión es la <strong>26.5</strong>, en pequeño abajo a la derecha en Ajustes. Tus datos, tu Excel, tu PIN y tu huella quedan como estaban.</li>
+</ul>
+
 <h2 class="cta-help-seccion">✨ Novedades de la 26.4: el desglose, mucho más vistoso</h2>
 <p>Norma, en <strong>⚖️ CUENTAS CLARAS</strong>, al tocar <strong>D HA PAGADO</strong> o <strong>N HA PAGADO</strong>, el desglose ahora se ve de un vistazo: arriba, cuánto ha aportado cada uno ese mes, con sus movimientos, lo pagado y los reembolsos; después el <strong>📊 resumen por conceptos</strong>, ordenado de mayor a menor, con una barrita de colores, el total en euros, cuántos movimientos son y qué parte del mes es cada concepto; y debajo, los <strong>🧾 movimientos</strong> en tarjetitas de colores: rojo lo pagado, verde los reembolsos, con su fecha y su cuenta. En el <strong>balance conjunto</strong> verás lo mismo de Dani y de ti, lado a lado. Es solo para mirar más bonito: los números y los totales son exactamente los de siempre, y tus datos no cambian. La versión es la <strong>26.4</strong>, en pequeño abajo a la derecha en Ajustes. 💛</p>
 
@@ -16690,7 +16651,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <li><strong>Fijos con calendario de 12 meses:</strong> en la pestaña <strong>fijos</strong>, debajo de tus reglas, verás mes a mes lo que entra y sale y cómo quedaría el saldo. Y ahora un fijo puede ser <strong>trimestral</strong> (cada 3 meses) o <strong>semestral</strong> (cada 6), además de mensual, semanal, diario y anual.</li>
 <li><strong>Se bloquea al minimizar:</strong> si dejas Cuentas en segundo plano y vuelves, te pedirá el PIN o la huella otra vez, como cerrar la puerta al salir de una habitación. No se pierde nada: volverás a la misma pantalla, con tus cambios pendientes a salvo.</li>
 <li><strong>Cabecera más fácil de tocar:</strong> los iconitos de arriba son más grandes para el dedo y están en dos filas, para que ninguno quede escondido. El botón <strong>atrás</strong> de tu móvil cierra lo que tengas abierto (un formulario, la cartera, esta ayuda…), una cosa cada vez.</li>
-<li><strong>Avisos que no se tapan:</strong> los mensajitos de abajo salen en fila, de uno en uno, y cuando algo se está sincronizando lo verás escrito: «⏳ Sincronizando…».</li>
+<li><strong>Avisos que no se tapan:</strong> los mensajitos de abajo salen en fila, de uno en uno, y el estado de guardado se ve en la pastilla del encabezado, sin cartelitos.</li>
 <li><strong>Precio de Bitcoin honesto:</strong> si el precio nuevo de BTC aún no se ha guardado en OneDrive, verás un aviso amarillo que lo dice. Solo cuando la pastilla esté verde ✓ estará guardado de verdad. El resto de monedas sigue con precio manual, como siempre.</li>
 <li><strong>Copia de seguridad completa:</strong> la copia en OneDrive incluye también tus cambios pendientes, y se quedan las últimas 10 copias, sin llenarse de copias viejas.</li>
 <li><strong>Tu PIN, más protegido:</strong> sigue siendo tu PIN de 4 números de siempre, no tienes que cambiarlo. Por dentro, la cerradura es ahora más dura de forzar. Eso sí, te lo digo claro: 4 números son 4 números, así que no uses 1234 ni tu año de nacimiento, y no compartas el PIN con nadie.</li>

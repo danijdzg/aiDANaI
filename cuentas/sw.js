@@ -1,4 +1,4 @@
-// sw.js — aiDANaI-Ctas 26.4 · 02-01-2027 (misma versión que window.APP_VERSION en index.html)
+// sw.js — aiDANaI-Ctas 26.5 · 02-01-2027 (misma versión que window.APP_VERSION en index.html)
 // Renumeración a v1 pedida por Dani el 27-12-2026: la caché lleva
 // sufijo de fecha y hora para ser nueva y única aunque el número baje.
 // 🛡️ CACHÉ ACOTADA (v27): cuentas y pruebas comparten origen y los
@@ -16,7 +16,7 @@ const CARPETA_SCOPE = (function() {
     } catch (e) { return 'raiz'; }
 })();
 const CACHE_PREFIX = 'aidanai-cuentas-' + CARPETA_SCOPE + '-';
-const CACHE_NAME = CACHE_PREFIX + '26-4-20270102'; // 26.4: caché nueva y única para que el móvil coja la versión nueva
+const CACHE_NAME = CACHE_PREFIX + '26-5-20270102'; // 26.5: caché nueva y única para que el móvil coja la versión nueva
 const CACHE_URLS = [
     './', 
     './index.html', 
