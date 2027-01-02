@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aidanai-todo-26-7-20270102';
+const CACHE_NAME = 'aidanai-todo-26-8-20270102';
 const CACHE_PREFIX = 'aidanai-todo-';
 const urlsToCache = ['./index.html','./manifest.json','./icon-192-bonsai-v19.png','./bonsai-central-v21.svg','./ayuda.html']; // 26.7: fuera el icono 512 (345 KB, no se ve en pantalla; el manifest lo sigue declarando)
 // v21: precache sin caché HTTP (cache:'reload' + put, nunca se

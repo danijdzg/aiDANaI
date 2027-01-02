@@ -2252,9 +2252,14 @@
         .app-viewer--cuentas #volver-inicio-rama{ display:none !important; }
         .app-viewer--calculadora #volver-inicio-rama{ left:104px; top:calc(72px + env(safe-area-inset-top,0px)); bottom:auto; min-height:42px; padding:10px 16px; font-size:14px; }
         #agenda-auto-estado{ margin-top:12px; }
-        /* 26.13 · Aviso visible de sincronización de Agenda */
-        #agenda-sync-aviso{ position:fixed; left:12px; right:12px; top:calc(env(safe-area-inset-top, 0px) + 10px); z-index:12000; padding:12px 14px; border-radius:16px; background:rgba(0,20,8,.94); color:#eaffea; border:1.5px solid #39ff14; font-size:14px; font-weight:700; line-height:1.45; pointer-events:none; box-shadow:0 10px 30px rgba(0,0,0,.55); }
+        /* 26.8 · Nada tapa el reloj (pedido por Dani): el aviso de
+           Agenda ya no sale arriba. Solo aparece si hay un problema
+           real, abajo del todo, discreto y cerrable con la ✕. Los
+           mensajes informativos de sincronización no salen. */
+        #agenda-sync-aviso{ position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom, 0px) + 12px); z-index:12000; display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border-radius:16px; background:rgba(24,16,0,.96); color:#fff7e0; border:1.5px solid #ffd60a; font-size:14px; font-weight:700; line-height:1.45; box-shadow:0 10px 30px rgba(0,0,0,.55); }
         #agenda-sync-aviso[hidden]{ display:none; }
+        #agenda-sync-aviso-texto{ flex:1; }
+        #agenda-sync-aviso-cerrar{ flex:none; width:36px; height:36px; min-width:36px; border-radius:50%; border:1.5px solid #ffd60a; background:rgba(0,0,0,.85); color:#ffd60a; font:inherit; font-size:16px; font-weight:800; cursor:pointer; }
         /* 26.3 · «Hablar con aiDANaI» justo debajo de la ayuda ❓.
            Pastilla flotante en la esquina libre de la tarjeta del reloj.
            Antes el comentario quedaba sin cerrar y se tragaba esta regla:
@@ -2348,7 +2353,7 @@
     <div class="phone-screen" id="phone-screen">
     <button type="button" id="help-btn" aria-label="Ayuda" title="Ayuda" aria-controls="help-overlay" aria-expanded="false">❓</button>
     <a id="talk-btn" href="https://muse.ai/" target="_blank" rel="noopener" aria-label="Hablar con aiDANaI" title="Hablar con aiDANaI"><span aria-hidden="true">💬</span></a>
-    <div class="app-version" role="note" aria-label="Versión 26.7 de aiDANaI">aiDANaI · 26.7</div>
+    <div class="app-version" role="note" aria-label="Versión 26.8 de aiDANaI">aiDANaI · 26.8</div>
 
     <div id="splash" class="splash" role="status" aria-live="polite">
         <img src="bonsai-central-v21.svg" id="splash-logo" class="splash__logo" alt="Logo aiDANaI">
@@ -2538,7 +2543,7 @@
 
 
     <!-- 26.13 · Panel Agenda interno eliminado: Agenda abre directamente la Agenda completa. Este aviso enseña el estado de la sincronización automática sin esconderlo. -->
-    <div id="agenda-sync-aviso" role="status" aria-live="polite" hidden></div>
+    <div id="agenda-sync-aviso" role="status" aria-live="polite" hidden><span id="agenda-sync-aviso-texto"></span><button type="button" id="agenda-sync-aviso-cerrar" aria-label="Cerrar este aviso">✕</button></div>
     <section id="help-overlay" role="dialog" aria-modal="true" aria-label="Ayuda de aiDANaI" aria-hidden="true">
         <div class="help-top">
             <button type="button" id="help-close">‹ Volver</button>
@@ -5185,7 +5190,6 @@
             } catch (_) { /* niveles de fábrica */ }
             const tpslEl = $('tpsl-pill');
             let ultimosPrecios = {};
-            let avisoTpslAlAbrir = false; // 26.5 · aviso una vez al abrir
             const distanciaPct = (precio, nivel) => Math.abs(precio - nivel) / nivel * 100;
             const renderTpSl = (precios) => {
                 if (precios) ultimosPrecios = precios;
@@ -5222,17 +5226,9 @@
                     tpslEl.setAttribute('aria-label', 'Aviso: ' + pos.nombre + ' está a un ' + pct +
                         ' por ciento de su ' + (esTp ? 'TP' : 'SL') + ' de ' + fmtEUR2(nivel, pos.dec) +
                         ', con precio público de CoinGecko, no Kraken en vivo. Toca para ver o cambiar los niveles');
-                    if (!avisoTpslAlAbrir) {
-                        avisoTpslAlAbrir = true;
-                        const aviso = document.getElementById('agenda-sync-aviso');
-                        if (aviso) {
-                            aviso.textContent = '⚠️ ' + pos.sym + ' está a un ' + pct + ' % de su ' +
-                                (esTp ? 'TP' : 'SL') + ' (' + fmtEUR2(nivel, pos.dec) + '), precio público' +
-                                (horaPrecio ? ' de las ' + horaPrecio : '') + ', no Kraken.';
-                            aviso.hidden = false;
-                            setTimeout(() => { aviso.hidden = true; }, 9000);
-                        }
-                    }
+                    // 26.8 · Sin avisito sobre el reloj (pedido por Dani):
+                    // la pastilla roja parpadeante ya avisa con moneda,
+                    // porcentaje, nivel, precio y hora. Nada tapa la hora.
                 } else if (sinPrecio) {
                     tpslEl.textContent = '🎯 TP/SL: sin precio todavía';
                     tpslEl.classList.remove('tpsl--alerta');
@@ -5502,16 +5498,25 @@
             let importPlan = null, importContexto = null;
             const importConfirmar = null; // 26.13 · sin botón: todo automático
             let avisoSyncTimer = null;
-            const decirImport = (texto) => {
-                // 26.13 · Estado visible de verdad: aviso arriba y,
-                // mientras se abre, también en la pantalla de carga.
+            // 26.8 · La ✕ cierra el aviso de problema de Agenda
+            const avisoCerrar = document.getElementById('agenda-sync-aviso-cerrar');
+            if (avisoCerrar) avisoCerrar.addEventListener('click', () => {
                 const aviso = $('agenda-sync-aviso');
-                if (aviso) {
-                    aviso.textContent = texto;
+                if (aviso) aviso.hidden = true;
+                if (avisoSyncTimer) clearTimeout(avisoSyncTimer);
+            });
+            const decirImport = (texto) => {
+                // 26.8 · Nada tapa el reloj (pedido por Dani): los
+                // mensajes informativos de sincronización no salen.
+                // Solo un problema real aparece, abajo y cerrable.
+                const esProblema = /⚠️|No se ha podido|no se pudo|fall|error|Verificación|falta|tardó demasiado|no dio|no des la importación/i.test(texto);
+                const aviso = $('agenda-sync-aviso');
+                if (aviso && esProblema) {
+                    const textoEl = document.getElementById('agenda-sync-aviso-texto');
+                    if (textoEl) textoEl.textContent = texto; else aviso.textContent = texto;
                     aviso.hidden = false;
                     if (avisoSyncTimer) clearTimeout(avisoSyncTimer);
-                    const largo = /⚠️|Guardado en OneDrive|ya actualizada/.test(texto);
-                    avisoSyncTimer = setTimeout(() => { aviso.hidden = true; }, largo ? 9000 : 5000);
+                    avisoSyncTimer = setTimeout(() => { aviso.hidden = true; }, 12000);
                 }
                 if (/Guardado en OneDrive|ya actualizada/.test(texto)) {
                     try { localStorage.setItem('aidanai_todo_agenda_sync_v1', String(Date.now())); } catch (_) {}
@@ -5728,10 +5733,10 @@
             let registroSW = null;
             let actualizando = false;
             const mostrarAvisoVersion = () => {
-                if (elements.updatePill && navigator.serviceWorker.controller) {
-                    elements.updatePill.hidden = false;
-                    pedirAjusteRaiz();
-                }
+                // 26.8 · Sin pastilla informativa de versión nueva
+                // (pedido por Dani): la versión se aplica sola al
+                // cerrar y reabrir la aplicación, sin tapar nada.
+                if (elements.updatePill) elements.updatePill.hidden = true;
             };
             const vigilarInstalacion = (worker) => {
                 if (!worker) return;
