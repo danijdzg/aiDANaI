@@ -599,6 +599,15 @@ body {
     .op-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
     .op-grid label{font-size:.72rem;color:#cfd8dc;font-weight:700;display:flex;flex-direction:column;gap:3px}
     .op-result{font-size:.84rem;color:#e8ecef;line-height:1.45;white-space:pre-line}
+    .op-top{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
+    .op-top select{min-width:0;width:100%;background:#08080c;border:1px solid rgba(255,255,255,.14);border-radius:9px;color:#fff;padding:8px;min-height:44px;font-family:'Lexend',sans-serif;font-size:16px;font-weight:700}
+    .op-price-now{font-size:.8rem;color:#cfd8dc;font-weight:700;text-align:right;white-space:nowrap}
+    .op-risk{display:none;border-radius:10px;padding:9px 10px;font-size:.92rem;font-weight:800;line-height:1.35}
+    .op-risk.show{display:block}
+    .op-risk.ok{background:rgba(57,255,20,.10);border:1px solid rgba(57,255,20,.45);color:#b6ffb0}
+    .op-risk.bad{background:rgba(255,46,77,.16);border:1px solid var(--neon-red,#ff2e4d);color:#ffd7de}
+    .op-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+    .op-actions button{min-height:44px;padding:8px 9px;border-radius:9px;border:1px solid rgba(0,242,255,.35);background:rgba(0,242,255,.10);color:var(--neon-cyan);font-family:'Lexend',sans-serif;font-weight:700;cursor:pointer}
     .op-box>button{min-height:44px;padding:8px 11px;border-radius:9px;border:1px solid rgba(0,242,255,.35);background:rgba(0,242,255,.10);color:var(--neon-cyan);font-family:'Lexend',sans-serif;font-weight:700;cursor:pointer}
     #save-error-banner{display:none;margin:0 14px 6px;padding:10px 12px;border:1px solid var(--neon-red);border-radius:12px;background:rgba(255,0,51,.12);color:#fff;font-size:.86rem;line-height:1.35;align-items:center;gap:8px;z-index:20}
     #save-error-banner.show{display:flex}
@@ -622,7 +631,7 @@ body {
                     <svg class="hidden" id="icon-sound-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
                 </button>
                                
-                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700;margin-left:5px">26.4</span></div>
+                <div class="app-title embedded-ui">aiDANaI Calc <span style="font-size:11px;opacity:.55;font-weight:700;margin-left:5px">26.5</span></div>
                 
                 <button type="button" id="ah-btn" class="embedded-ui icon-btn" aria-label="Ayuda de la Calculadora" aria-expanded="false">❓</button>
                 <div id="clock" class="embedded-ui tabular-nums">0:00:00</div>
@@ -763,6 +772,11 @@ body {
                 </div>
                 <div class="op-box" aria-label="Calculadora de operación">
                     <div class="op-title" id="op-title">🧮 Operación BTC</div>
+                    <div class="op-top">
+                        <select id="op-coin" aria-label="Moneda de la operación"><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="XRP">XRP</option><option value="SOL">SOL</option><option value="ZEC">ZEC</option><option value="LINK">LINK</option><option value="LTC">LTC</option><option value="NEAR">NEAR</option><option value="SUI">SUI</option><option value="TAO">TAO</option><option value="HYPE">HYPE</option><option value="AAVE">AAVE</option><option value="ONDO">ONDO</option><option value="KAS">KAS</option></select>
+                        <div class="op-price-now" id="op-price-now" aria-live="polite">Precio actual: …</div>
+                    </div>
+                    <button type="button" id="btn-op-use-price">Usar precio actual como entrada</button>
                     <div class="op-grid">
                         <label>Importe €<input id="op-amount" type="text" inputmode="decimal" placeholder="1.000" aria-label="Importe de la operación en euros"></label>
                         <label>Entrada €<input id="op-entry" type="text" inputmode="decimal" placeholder="Precio entrada" aria-label="Precio de entrada en euros"></label>
@@ -770,7 +784,11 @@ body {
                         <label>SL €<input id="op-sl" type="text" inputmode="decimal" placeholder="Precio SL" aria-label="Precio de SL en euros"></label>
                     </div>
                     <div class="op-result" id="op-result" aria-live="polite">Pon importe, entrada, TP y SL y te calculo cantidad, ganancia, pérdida y relación.</div>
-                    <button type="button" id="btn-op-save">Guardar en la cinta</button>
+                    <div class="op-risk" id="op-risk" role="status" aria-live="polite"></div>
+                    <div class="op-actions">
+                        <button type="button" id="btn-op-save">Guardar operación</button>
+                        <button type="button" id="btn-op-copy">📋 Copiar resumen</button>
+                    </div>
                 </div>
                 <div class="fx-box" aria-label="Conversor de euros a dólares y libras">
                     <div class="row">
@@ -1044,6 +1062,10 @@ body {
             document.getElementById('btn-alert-save').addEventListener('click', () => this.savePriceAlert());
             ['op-amount','op-entry','op-tp','op-sl'].forEach(id => document.getElementById(id).addEventListener('input', () => this._renderOperation()));
             document.getElementById('btn-op-save').addEventListener('click', () => this._saveOperationToTape());
+            document.getElementById('btn-op-copy').addEventListener('click', () => this._copyOperationSummary());
+            document.getElementById('btn-op-use-price').addEventListener('click', () => this._useCurrentPriceAsEntry());
+            const opCoinSel = document.getElementById('op-coin');
+            if (opCoinSel) opCoinSel.addEventListener('change', () => this.selectCoin(opCoinSel.value));
             document.getElementById('btn-save-error-export').addEventListener('click', () => this.downloadTapeBackup());
             document.getElementById('fx-eur').addEventListener('input', () => { this._fxSource = 'eur'; this.syncFx('eur'); });
             document.getElementById('fx-out').addEventListener('input', () => { this._fxSource = 'out'; this.syncFx('out'); });
@@ -2318,6 +2340,7 @@ return String(parseFloat(n.toPrecision(12)));
             if (this.state.cryptoCache) this.renderCryptoData(this.state.cryptoCache);
             else this.syncBtcConverter(this._convSource || 'btc');
             if (!this.state.cryptoCache || Date.now() - this.state.lastFetchTime > 60000) this.fetchPrices();
+            const opSel = document.getElementById('op-coin'); if (opSel) opSel.value = sym;
             this._renderAlertUI(); this._renderOperation();
             const activeDays = document.querySelector('.time-btn.active')?.dataset.days || '30';
             if (document.getElementById('view-crypto').classList.contains('active')) this.updateChartData(activeDays);
@@ -3301,31 +3324,91 @@ return String(parseFloat(n.toPrecision(12)));
             };
             return { amount: parse('op-amount'), entry: parse('op-entry'), tp: parse('op-tp'), sl: parse('op-sl') };
         },
+        _opCoin() {
+            const sel = document.getElementById('op-coin');
+            const sym = sel && sel.value ? sel.value : this.state.convCoin;
+            return this.COINS.find(c => c.sym === sym) || this._coin();
+        },
+        _opFmtPrice(v) {
+            const a = Math.abs(Number(v));
+            const dec = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.1 ? 5 : 6;
+            return Number(v).toLocaleString('es-ES', { minimumFractionDigits: a >= 1 ? 2 : 0, maximumFractionDigits: dec }) + ' €';
+        },
+        _opFmtQty(qty, sym) {
+            const a = Math.abs(Number(qty));
+            const dec = sym === 'BTC' ? 8 : a >= 1000 ? 2 : a >= 1 ? 4 : 8;
+            return Number(qty).toLocaleString('es-ES', { maximumFractionDigits: dec });
+        },
+        _opSummary() {
+            const coin = this._opCoin();
+            const { amount, entry, tp, sl } = this._opValues();
+            const r = this._opCalc(amount, entry, tp, sl, this._coinPrice(coin.sym));
+            if (!r) return null;
+            const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+            const rr = Number.isFinite(r.rr) ? r.rr.toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' a 1' : '—';
+            return { coin, amount, entry, tp, sl, r,
+                text: `Operación ${coin.sym}: ${eur(amount)} · cantidad ${this._opFmtQty(r.qty, coin.sym)} ${coin.sym}\n` +
+                    `Entrada ${this._opFmtPrice(entry)} · TP ${this._opFmtPrice(tp)} · SL ${this._opFmtPrice(sl)}\n` +
+                    `Si TP: +${eur(r.gain)} · Si SL: −${eur(r.loss)} · Relación ${rr}\n` +
+                    `Arriesgas ${eur(r.loss)}${r.loss > 50 ? ' (supera tu riesgo diario de 50 €)' : ''}` };
+        },
         _renderOperation() {
             const box = document.getElementById('op-result');
             if (!box) return;
-            const coin = this._coin();
+            const coin = this._opCoin();
+            const sel = document.getElementById('op-coin');
+            if (sel && sel.value !== coin.sym) sel.value = coin.sym;
+            const title = document.getElementById('op-title');
+            if (title) title.innerText = `🧮 Operación ${coin.sym}`;
             const { amount, entry, tp, sl } = this._opValues();
-            const price = this._coinPrice();
-            const r = this._opCalc(amount, entry, tp, sl, price);
-            if (!r) { box.innerText = 'Pon importe, entrada, TP y SL y te calculo cantidad, ganancia, pérdida y relación.'; return; }
-            const pct = v => Number.isFinite(v) ? ` (${v >= 0 ? '+' : ''}${v.toLocaleString('es-ES', { maximumFractionDigits: 2 })} % del precio actual)` : '';
+            const price = this._coinPrice(coin.sym);
+            const priceNow = document.getElementById('op-price-now');
+            if (priceNow) priceNow.innerText = Number.isFinite(price) ? `Ahora: ${this._opFmtPrice(price)}` : 'Sin precio actual';
+            const risk = document.getElementById('op-risk');
             const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+            let loss = NaN;
+            if ([amount, entry, sl].every(v => Number.isFinite(v) && v > 0)) loss = (amount / entry) * (entry - sl);
+            if (risk) {
+                if (Number.isFinite(loss)) {
+                    const over = loss > 50;
+                    risk.className = 'op-risk show ' + (over ? 'bad' : 'ok');
+                    risk.innerText = over
+                        ? `⚠️ Arriesgas ${eur(loss)}: supera tu riesgo diario de 50 €`
+                        : `Arriesgas ${eur(loss)}: dentro de tu riesgo diario de 50 €`;
+                } else { risk.className = 'op-risk'; risk.innerText = ''; }
+            }
+            const r = this._opCalc(amount, entry, tp, sl, price);
+            if (!r) { box.innerText = 'Elige moneda y pon importe, entrada, TP y SL: te calculo cantidad, ganancia, pérdida y relación.'; return; }
+            const pct = v => Number.isFinite(v) ? ` (${v >= 0 ? '+' : ''}${v.toLocaleString('es-ES', { maximumFractionDigits: 2 })} % del precio actual)` : '';
             box.innerText =
-                `Cantidad: ${r.qty.toLocaleString('es-ES', { maximumFractionDigits: 8 })} ${coin.sym} · Entrada ${this._fmtEur(entry)}${pct(r.distEntry)}\n` +
-                `Si TP ${this._fmtEur(tp)}${pct(r.distTp)}: +${eur(r.gain)}\n` +
-                `Si SL ${this._fmtEur(sl)}${pct(r.distSl)}: −${eur(r.loss)}\n` +
+                `Cantidad: ${this._opFmtQty(r.qty, coin.sym)} ${coin.sym} · Entrada ${this._opFmtPrice(entry)}${pct(r.distEntry)}\n` +
+                `Si TP ${this._opFmtPrice(tp)}${pct(r.distTp)}: +${eur(r.gain)}\n` +
+                `Si SL ${this._opFmtPrice(sl)}${pct(r.distSl)}: −${eur(r.loss)}\n` +
                 `Relación ganancia/pérdida: ${Number.isFinite(r.rr) ? r.rr.toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' a 1' : '—'}` +
-                (Number.isFinite(price) ? ` · Precio actual ${this._fmtEur(price)}` : ' · Sin precio actual');
+                (Number.isFinite(price) ? ` · Precio actual ${this._opFmtPrice(price)}` : ' · Sin precio actual');
+        },
+        _useCurrentPriceAsEntry() {
+            const coin = this._opCoin();
+            const price = this._coinPrice(coin.sym);
+            if (!Number.isFinite(price)) { this.showToast(`Sin precio actual de ${coin.sym}: escribe la entrada a mano`); return; }
+            const el = document.getElementById('op-entry');
+            if (el) el.value = String(price).replace('.', ',');
+            this._renderOperation();
+            this.showToast(`Entrada puesta al precio actual de ${coin.sym}: ${this._opFmtPrice(price)}`);
+        },
+        _copyOperationSummary() {
+            const s = this._opSummary();
+            if (!s) { this.showToast('Completa importe, entrada, TP y SL'); return; }
+            this._copyToClipboard(s.text)
+                .then(() => this.showToast('Resumen copiado: pégalo en WhatsApp o en tus notas'))
+                .catch(() => this.showToast('No se pudo copiar'));
         },
         _saveOperationToTape() {
-            const coin = this._coin();
-            const { amount, entry, tp, sl } = this._opValues();
-            const r = this._opCalc(amount, entry, tp, sl, this._coinPrice());
-            if (!r) { this.showToast('Completa importe, entrada, TP y SL'); return; }
-            const hora = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-            const nota = `${coin.sym} entrada ${entry} TP ${tp} SL ${sl} ${hora}`.slice(0, 80);
-            this.addToHistory(String(amount), amount, nota);
+            const s = this._opSummary();
+            if (!s) { this.showToast('Completa importe, entrada, TP y SL'); return; }
+            const eur0 = v => v.toLocaleString('es-ES', { maximumFractionDigits: 2 });
+            const nota = `${s.coin.sym} ${eur0(s.amount)}€ ent ${this._opFmtPrice(s.entry)} TP ${this._opFmtPrice(s.tp)} SL ${this._opFmtPrice(s.sl)} gana +${eur0(s.r.gain)}€ pierde -${eur0(s.r.loss)}€`.slice(0, 80);
+            this.addToHistory(String(s.amount), s.amount, nota);
             this.showToast('Operación guardada en la cinta');
         },
         _renderFxUI() {
@@ -3672,12 +3755,14 @@ mark.ah-hit{background:#FFD60A;color:#000;border-radius:3px;padding:0 2px}
 <h2 class="ah-seccion">🔔 Avisos de precio y gráfico de cada moneda</h2>
 <p>En la pantalla de criptomonedas, bajo el conversor, puedes poner <strong>varios avisos en euros</strong>: elige la moneda, escribe el nivel, di si es <strong>Entrada, TP o SL</strong> y si avisa cuando el precio <strong>baja hasta</strong> ahí o <strong>sube hasta</strong> ahí, y toca Añadir. Con la app abierta comprueba <strong>cada minuto</strong>: si un nivel se cruza, el aviso queda marcado <strong>CRUZADO</strong> hasta que lo descartes, aunque el precio se aleje después; y si está a menos del <strong>1 %</strong>, también te lo enseña. Eso sí, con la app cerrada no puede avisar. El <strong>gráfico es de la moneda que elijas</strong> (ETH, KAS…), en euros, y el último gráfico guardado se dibuja aunque no haya conexión, avisando de su hora.</p>
 <h2 class="ah-seccion">🧮 Calculadora de operación</h2>
-<p>Bajo los avisos hay una caja <strong>Operación</strong> para preparar una orden sin cuentas sueltas: escribe el <strong>importe en euros</strong>, el precio de <strong>entrada</strong>, el <strong>TP</strong> y el <strong>SL</strong>, y te dice cuánta moneda sería, cuánto ganarías si toca el TP, cuánto perderías si toca el SL, la <strong>relación ganancia/pérdida</strong> (por ejemplo 3 a 1) y a qué distancia está cada nivel del precio actual. Con <strong>Guardar en la cinta</strong> queda registrada con su nota y su hora.</p>
+<p>Bajo los avisos hay una caja <strong>Operación</strong> para preparar una orden sin cuentas sueltas. Primero elige la moneda en el desplegable: están las <strong>catorce favoritas</strong> de Dani (BTC, ETH, XRP, SOL, ZEC, LINK, LTC, NEAR, SUI, TAO, HYPE, AAVE, ONDO y KAS), y al lado verás su <strong>precio actual en euros</strong>. Si quieres entrar al precio de ahora, toca <strong>«Usar precio actual como entrada»</strong> y se rellena solo; si no hay precio, escribe la entrada a mano y funciona igual.</p>
+<p>Escribe el <strong>importe en euros</strong>, el precio de <strong>entrada</strong>, el <strong>TP</strong> y el <strong>SL</strong>, y te dice cuánta moneda sería, cuánto ganarías si toca el TP, cuánto perderías si toca el SL, la <strong>relación ganancia/pérdida</strong> (por ejemplo 3 a 1) y a qué distancia está cada nivel del precio actual. Justo debajo verás en grande <strong>«Arriesgas X €»</strong>: es lo que perderías si salta el SL. Si pasa de <strong>50 €</strong>, el riesgo diario de Dani, sale en <strong>rojo con aviso</strong>; si es 50 € o menos, sale en verde. No bloquea nada, solo avisa.</p>
+<p>Con <strong>Guardar operación</strong> queda registrada en la cinta con su nota (moneda, importe, entrada, TP, SL, ganancia y pérdida posibles) y su hora, sin tocar las líneas que ya tenías. Y con <strong>📋 Copiar resumen</strong> copias el resumen entero para pegarlo en WhatsApp o en tus notas.</p>
 <h2 class="ah-seccion">💶 Euros a dólares y libras</h2>
 <p>Junto al conversor cripto hay otro conversor con los <strong>euros primero</strong>: escribe euros y salen dólares o libras, o al revés, eligiendo <strong>USD $</strong> o <strong>GBP £</strong> a la derecha. Debajo pone el cambio usado y su fecha; sin conexión usa el último cambio guardado y te avisa de que puede no ser el de hoy. Todo lo demás de la Calculadora sigue en euros, como siempre.</p>
 <h2 class="ah-seccion">⌨️ Teclado y trucos</h2>
 <p>Con teclado físico: números, + − × ÷, Enter para igual, retroceso para borrar y Ctrl+C / Ctrl+V para copiar o pegar. Los paréntesis (incluidos negativos como (−5)) y la multiplicación sin signo funcionan, por ejemplo 2(3+4). Manteniendo pulsado <strong>⌫</strong> borras toda la pantalla de una vez. Manteniendo pulsado <strong>AC</strong> borras <strong>toda la cinta</strong>: te pedirá confirmación antes de borrarla para que no se borre por accidente, si la cinta ya está vacía te lo avisará, y aun así podrás recuperarla con <strong>↩ Deshacer</strong>. Si una cuenta está mal, sale el aviso y <strong>tu cuenta se queda escrita</strong> para corregirla, no se borra.</p>
-<p>Con una ventana abierta (nota, pegar, borrar cinta o esta ayuda), el botón <strong>atrás</strong> del móvil y la tecla <strong>Escape</strong> cierran solo esa ventana, sin salir de la calculadora ni tocar tu cuenta. Si abres la calculadora desde aiDANaI, el botón <strong>«‹ Inicio»</strong> va arriba, junto a <strong>«‹ Todo»</strong>, para no tapar el 0 ni ninguna tecla. Versión <strong>26.4</strong>.</p>
+<p>Con una ventana abierta (nota, pegar, borrar cinta o esta ayuda), el botón <strong>atrás</strong> del móvil y la tecla <strong>Escape</strong> cierran solo esa ventana, sin salir de la calculadora ni tocar tu cuenta. Si abres la calculadora desde aiDANaI, el botón <strong>«‹ Inicio»</strong> va arriba, junto a <strong>«‹ Todo»</strong>, para no tapar el 0 ni ninguna tecla. Versión <strong>26.5</strong>.</p>
 </div>
 </section>
 <script>
