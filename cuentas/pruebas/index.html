@@ -23,7 +23,7 @@
     <script>
     // 🏷️ VERSIÓN DE LA APP — única fuente de verdad. Al publicar una nueva versión,
     // cambiar aquí Y la versión de caché en sw.js (aidanai-cuentas-<carpeta>-vNN) a la vez.
-    window.APP_VERSION = '26.3 · 01-01-2027';
+    window.APP_VERSION = '26.4 · 02-01-2027';
     window._MODO_PRUEBAS = true; // v28: solo pruebas, réplica propia
     window._EXCEL_ORIGINAL = 'aidanai-ctas.xlsx';
     window._EXCEL_REPLICA = 'aidanai-ctas-pruebas.xlsx';
@@ -2368,8 +2368,8 @@ input:not(:placeholder-shown) + .btn-clear-input { opacity: 1; pointer-events: a
         </div>
     </div>
 
-    <div id="modal-desglose-cuentas" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); backdrop-filter: blur(8px); z-index: 99999; justify-content: center; align-items: center; padding: 20px;">
-        <div style="background: var(--surface-light, #1e1e1e); border: 1px solid var(--border-color, #333); border-radius: 16px; width: 100%; max-width: 400px; max-height: 75vh; display: flex; flex-direction: column; box-shadow: 0 20px 40px rgba(0,0,0,0.6); transform: scale(0.95); opacity: 0; transition: all 0.2s ease;" id="modal-desglose-contenido">
+    <div id="modal-desglose-cuentas" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); backdrop-filter: blur(8px); z-index: 99999; justify-content: center; align-items: center; padding: 12px;">
+        <div style="background: var(--surface-light, #1e1e1e); border: 1px solid var(--border-color, #333); border-radius: 16px; width: 100%; max-width: 460px; max-height: 86vh; display: flex; flex-direction: column; box-shadow: 0 20px 40px rgba(0,0,0,0.6); transform: scale(0.95); opacity: 0; transition: all 0.2s ease;" id="modal-desglose-contenido">
             <div style="padding: 18px 20px; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.2); border-radius: 16px 16px 0 0;">
                 <h3 id="titulo-desglose" style="margin: 0; color: #fff; font-size: 16px; font-weight: 700;">Desglose</h3>
                 <span class="material-icons" style="color: #888; cursor: pointer; font-size: 24px; padding: 4px; border-radius: 50%; background: rgba(255,255,255,0.05);" onclick="window.cerrarDesgloseCuentas()">close</span>
@@ -3130,7 +3130,7 @@ input:not(:placeholder-shown) + .btn-clear-input { opacity: 1; pointer-events: a
 </div>
 
         <!-- 🏷️ v14: indicador de versión visible -->
-        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:16px; font-weight:700; letter-spacing:1px; color:#888;">🧪 PRUEBA · aiDANaI-Ctas · 26.2 · 31-12-2026</div>
+        <div id="app-version" style="text-align:right; padding:18px 16px 10px 0; font-size:16px; font-weight:700; letter-spacing:1px; color:#888;">🧪 PRUEBA · aiDANaI-Ctas · 26.4 · 02-01-2027</div>
 </div> <!-- fin del padding-wrapper -->
 </div> <!-- fin #tab-ajustes -->
 </div> <!-- fin .app-main -->
@@ -14179,6 +14179,93 @@ elResultado.style.color = "var(--c-success, #39FF14)";
 }
 };
 // --- INICIO FUNCIONES PARA EL MODAL DE DESGLOSE ---
+// 26.4: desglose vistoso de Cuentas claras (solo presentación; los
+// cálculos y totales son exactamente los de antes: aportación =
+// -importe, los reembolsos restan). No toca datos ni guardado.
+const FS_DESGLOSE = 16;
+const DESG_COLORES = ['#00B8FF','#39FF14','#FFD60A','#FF2E4D','#BF5AF2','#FF7A00','#64D2FF','#30D158','#FF6482','#5E5CE6'];
+function desgFmt() { return typeof FMT_EUR2 !== 'undefined' ? FMT_EUR2 : new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }); }
+function desgEsc(s) { return Security.escapeHTML(String(s == null ? '' : s)); }
+function desgColorPersona(p) { return p === 'D' ? 'var(--theme-d, #0A84FF)' : 'var(--theme-n, #FF453A)'; }
+function desgAgruparConceptos(movs) {
+  const mapa = new Map();
+  movs.forEach(m => {
+    const concepto = String(m.concepto || 'Sin concepto').trim() || 'Sin concepto';
+    const clave = concepto.toUpperCase();
+    const valor = window.FinanceModel.parseMoney(m.importe);
+    if (!mapa.has(clave)) mapa.set(clave, { concepto, total: 0, gasto: 0, ingreso: 0, n: 0 });
+    const g = mapa.get(clave);
+    g.total += -valor; g.n++;
+    if (valor < 0) g.gasto += -valor; else if (valor > 0) g.ingreso += valor;
+  });
+  return [...mapa.values()].sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+}
+function desgResumenConceptos(movs, compacto) {
+  const fmt = desgFmt();
+  const grupos = desgAgruparConceptos(movs);
+  if (!grupos.length) return '';
+  const sumaAbs = grupos.reduce((s, g) => s + Math.abs(g.total), 0) || 1;
+  const maxAbs = Math.max(...grupos.map(g => Math.abs(g.total)), 0.01);
+  let html = `<div style="font-size:${FS_DESGLOSE + 2}px; font-weight:900; color:#FFD60A; letter-spacing:.4px; margin:2px 0 8px;">📊 RESUMEN POR CONCEPTOS</div>`;
+  grupos.forEach((g, i) => {
+    const color = g.total < 0 ? '#39FF14' : DESG_COLORES[i % DESG_COLORES.length];
+    const pct = Math.round(Math.abs(g.total) / sumaAbs * 100);
+    const ancho = Math.max(3, Math.round(Math.abs(g.total) / maxAbs * 100));
+    const detalle = [];
+    if (g.gasto) detalle.push(`pagado ${fmt.format(g.gasto)}`);
+    if (g.ingreso) detalle.push(`reembolso ${fmt.format(g.ingreso)}`);
+    html += `<div style="background:linear-gradient(135deg, rgba(255,255,255,.06), rgba(255,255,255,.015)); border:1px solid rgba(255,255,255,.09); border-left:4px solid ${color}; border-radius:12px; padding:${compacto ? 8 : 10}px 12px; margin-bottom:8px;">
+      <div style="display:flex; ${compacto ? 'flex-direction:column; align-items:flex-start; gap:2px;' : 'justify-content:space-between; align-items:baseline; gap:8px;'}">
+        <span style="color:#fff; font-size:${FS_DESGLOSE}px; font-weight:800; min-width:0; overflow:hidden; text-overflow:ellipsis; ${compacto ? 'white-space:normal; word-break:break-word;' : 'white-space:nowrap;'} max-width:100%;">${desgEsc(g.concepto)}</span>
+        <span style="color:${color}; font-size:${FS_DESGLOSE + 2}px; font-weight:900; white-space:nowrap;">${fmt.format(g.total)}</span>
+      </div>
+      <div style="height:8px; background:rgba(255,255,255,.08); border-radius:99px; margin:7px 0 6px; overflow:hidden;"><div style="height:100%; width:${ancho}%; background:${color}; border-radius:99px;"></div></div>
+      <div style="color:#aaa; font-size:${FS_DESGLOSE}px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span>${g.n} ${g.n === 1 ? 'movimiento' : 'movimientos'} · ${pct}%</span>
+        <span>${detalle.join(' · ')}</span>
+      </div>
+    </div>`;
+  });
+  return html;
+}
+function desgTarjetaMov(m, compacto) {
+  const fmt = desgFmt();
+  const valor = window.FinanceModel.parseMoney(m.importe);
+  const esIngreso = valor > 0;
+  const color = esIngreso ? '#39FF14' : '#FF2E4D';
+  const f = new Date(m.fecha);
+  const fecha = `${String(f.getDate()).padStart(2,'0')}/${String(f.getMonth()+1).padStart(2,'0')}`;
+  const desc = String(m.descripcion || '').trim();
+  return `<div style="background:linear-gradient(135deg, rgba(255,255,255,.055), rgba(255,255,255,.015)); border:1px solid rgba(255,255,255,.09); border-left:4px solid ${color}; border-radius:12px; padding:${compacto ? 8 : 11}px 12px; margin-bottom:8px; display:flex; gap:10px; align-items:center;">
+    <div style="flex:0 0 auto; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:${FS_DESGLOSE}px; font-weight:900; color:${color}; background:${esIngreso ? 'rgba(57,255,20,.12)' : 'rgba(255,46,77,.12)'}; border:1px solid ${color};">${esIngreso ? '▲' : '▼'}</div>
+    <div style="flex:1; min-width:0;">
+      <div style="color:#fff; font-size:${FS_DESGLOSE}px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${desgEsc(m.concepto || 'Sin concepto')}</div>
+      ${desc && desc !== '-' ? `<div style="color:#bbb; font-size:${FS_DESGLOSE}px; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${desgEsc(desc)}</div>` : ''}
+      <div style="margin-top:5px; display:flex; gap:6px; flex-wrap:wrap;">
+        <span style="background:rgba(0,184,255,.14); color:#64D2FF; border-radius:99px; padding:2px 8px; font-size:${FS_DESGLOSE}px; font-weight:700;">📅 ${fecha}</span>
+        ${m.cuenta ? `<span style="background:rgba(255,214,10,.13); color:#FFD60A; border-radius:99px; padding:2px 8px; font-size:${FS_DESGLOSE}px; font-weight:700; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🏦 ${desgEsc(m.cuenta)}</span>` : ''}
+      </div>
+    </div>
+    <div style="flex:0 0 auto; text-align:right;">
+      <div style="color:${color}; font-size:${FS_DESGLOSE + 2}px; font-weight:900; white-space:nowrap;">${esIngreso ? '+' : ''}${fmt.format(valor)}</div>
+      <div style="color:#999; font-size:${FS_DESGLOSE}px; margin-top:2px;">${esIngreso ? 'reembolso' : 'pagado'}</div>
+    </div>
+  </div>`;
+}
+function desgCabecera(persona, movs, total) {
+  const fmt = desgFmt();
+  const color = desgColorPersona(persona);
+  let gasto = 0, ingreso = 0;
+  movs.forEach(m => { const v = window.FinanceModel.parseMoney(m.importe); if (v < 0) gasto += -v; else if (v > 0) ingreso += v; });
+  const chip = (etiqueta, valor, c) => `<div style="flex:1; min-width:0; background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.09); border-radius:12px; padding:8px 6px; text-align:center;">
+    <div style="color:#999; font-size:${FS_DESGLOSE}px; font-weight:800; letter-spacing:.4px;">${etiqueta}</div>
+    <div style="color:${c}; font-size:${FS_DESGLOSE + 1}px; font-weight:900; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${valor}</div></div>`;
+  return `<div style="background:linear-gradient(135deg, rgba(255,214,10,.13), rgba(0,184,255,.07)); border:1px solid rgba(255,214,10,.35); border-radius:14px; padding:12px; margin-bottom:12px; text-align:center;">
+    <div style="color:#fff; font-size:${FS_DESGLOSE}px; font-weight:800;"><span style="color:${color}; font-size:${FS_DESGLOSE + 5}px; font-weight:900;">${persona}</span> ha aportado este mes</div>
+    <div style="color:#FFD60A; font-size:${FS_DESGLOSE + 11}px; font-weight:900; margin:4px 0 10px;">${fmt.format(total)}</div>
+    <div style="display:flex; gap:8px;">${chip('MOVS.', String(movs.length), '#fff')}${chip('PAGADO', fmt.format(gasto), '#FF2E4D')}${chip('REEMB.', fmt.format(ingreso), '#39FF14')}</div>
+  </div>`;
+}
 window.mostrarDesgloseCuentas = function(persona) {
 const inputMes = document.getElementById('mes-cuentas-claras');
 if (!inputMes || !inputMes.value) return;
@@ -14194,41 +14281,22 @@ return nombreCuenta.startsWith(persona + '-');
 });
 movimientos.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
 const listaDiv = document.getElementById('lista-desglose');
-const fmt = typeof FMT_EUR2 !== 'undefined' ? FMT_EUR2 : new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+const fmt = desgFmt();
 let totalAportado = 0;
+movimientos.forEach(m => { totalAportado += -window.FinanceModel.parseMoney(m.importe); });
 let html = '';
 if (movimientos.length === 0) {
-html = '<div style="text-align:center; padding: 30px 10px; color: #666; font-size: 16px;"><i>No hay movimientos registrados.</i></div>';
+html = `<div style="text-align:center; padding:30px 10px; color:#888; font-size:${FS_DESGLOSE}px;">✨ No hay movimientos comunes este mes.</div>`;
 } else {
-movimientos.forEach(m => {
-const valorReal = window.FinanceModel.parseMoney(m.importe);
-const aportacion = -valorReal;
-totalAportado += aportacion;
-const fechaObj = new Date(m.fecha);
-const diaStr = fechaObj.getDate().toString().padStart(2, '0');
-const mesStr = (fechaObj.getMonth() + 1).toString().padStart(2, '0');
-const esIngreso = valorReal > 0;
-const colorImporte = esIngreso ? 'var(--c-success, #39FF14)' : 'var(--theme-n, #FF453A)';
-const prefijoImporte = esIngreso ? '+' : '';
-html += `
-<div style="background: rgba(255,255,255,0.03); border-radius: 10px; padding: 12px; display: flex; justify-content: space-between; align-items: center; border: 1px solid rgba(255,255,255,0.04);">
-<div style="flex: 1; min-width: 0;">
-<div style="color: #fff; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${Security.escapeHTML(m.concepto || 'Sin concepto')}</div>
-<div style="color: #888; font-size: 16px; margin-top: 4px; display: flex; gap: 10px;">
-<span>📅 ${diaStr}/${mesStr}</span>
-<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">🏷️ ${Security.escapeHTML(m.descripcion || '-')}</span>
-</div>
-</div>
-<div style="font-size: 16px; font-weight: 800; color: ${colorImporte}; margin-left: 12px;">
-${prefijoImporte}${fmt.format(valorReal)}
-</div>
-</div>`;
-});
+html = desgCabecera(persona, movimientos, totalAportado)
+  + desgResumenConceptos(movimientos, false)
+  + `<div style="font-size:${FS_DESGLOSE + 2}px; font-weight:900; color:#00B8FF; letter-spacing:.4px; margin:12px 0 8px;">🧾 MOVIMIENTOS, DEL MÁS NUEVO AL MÁS VIEJO</div>`
+  + movimientos.map(m => desgTarjetaMov(m, false)).join('');
 }
 listaDiv.innerHTML = html;
 document.getElementById('total-desglose').innerHTML = fmt.format(totalAportado);
-const colorTitulo = persona === 'D' ? 'var(--theme-d, #0A84FF)' : 'var(--theme-n, #FF453A)';
-document.getElementById('titulo-desglose').innerHTML = `Aportación de <span style="color: ${colorTitulo}; font-weight: 900; font-size: 18px;">${persona}</span>`;
+const colorTitulo = desgColorPersona(persona);
+document.getElementById('titulo-desglose').innerHTML = `⚖️ Aportación de <span style="color: ${colorTitulo}; font-weight: 900; font-size: 18px;">${persona}</span>`;
 abrirModalDesglose();
 };
 window.mostrarDesgloseAmbos = function() {
@@ -14236,49 +14304,33 @@ const inputMes = document.getElementById('mes-cuentas-claras');
 if (!inputMes || !inputMes.value) return;
 const [año, mes] = inputMes.value.split('-').map(Number);
 const datosReales = window.datos || [];
-// Filtramos todos los de DN
 const movimientos = datosReales.filter(m => {
 if (!m.fecha || m.beneficiario !== 'DN') return false;
 if (m.tipo === 'traspaso' || String(m.concepto || '').toUpperCase().includes('TRASPASO')) return false;
 const f = new Date(m.fecha);
 return f.getFullYear() === año && (f.getMonth() + 1) === mes;
 });
-// Separamos a D y a N
 const movsD = movimientos.filter(m => (m.cuenta || '').toUpperCase().startsWith('D-')).sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
 const movsN = movimientos.filter(m => (m.cuenta || '').toUpperCase().startsWith('N-')).sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-const fmt = typeof FMT_EUR2 !== 'undefined' ? FMT_EUR2 : new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
-let totalD = 0; let totalN = 0;
-// Mini-función para crear la columna de cada uno
-const crearColumna = (lista, persona) => {
-let html = `<div style="flex: 1; min-width: 0; padding: 0 5px; border-right: ${persona === 'D' ? '1px solid rgba(255,255,255,0.1)' : 'none'};">`;
-html += `<div style="text-align: center; font-weight: 900; font-size: 16px; margin-bottom: 10px; color: ${persona === 'D' ? 'var(--theme-d, #0A84FF)' : 'var(--theme-n, #FF453A)'};">${persona}</div>`;
-if (lista.length === 0) {
-html += `<div style="text-align:center; font-size: 16px; color: #666; margin-top: 20px;">Sin gastos</div>`;
-} else {
-lista.forEach(m => {
-const valorReal = window.FinanceModel.parseMoney(m.importe);
-if (persona === 'D') totalD += (-valorReal);
-else totalN += (-valorReal);
-const esIngreso = valorReal > 0;
-const colorImporte = esIngreso ? 'var(--c-success, #39FF14)' : 'var(--theme-n, #FF453A)';
-const prefijo = esIngreso ? '+' : '';
-const diaStr = new Date(m.fecha).getDate().toString().padStart(2, '0');
-html += `
-<div style="background: rgba(255,255,255,0.03); border-radius: 8px; padding: 8px; margin-bottom: 8px; border: 1px solid rgba(255,255,255,0.04);">
-<div style="font-size: 16px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${Security.escapeHTML(m.concepto || '-')}</div>
-<div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
-<span style="font-size: 16px; color: #888;">Día ${diaStr}</span>
-<span style="font-size: 16px; font-weight: 800; color: ${colorImporte};">${prefijo}${fmt.format(valorReal)}</span>
-</div>
-</div>`;
-});
-}
-html += `</div>`;
-return html;
+const fmt = desgFmt();
+const totalDe = lista => lista.reduce((s, m) => s + (-window.FinanceModel.parseMoney(m.importe)), 0);
+const totalD = totalDe(movsD); const totalN = totalDe(movsN);
+const columna = (lista, persona, total) => {
+  const color = desgColorPersona(persona);
+  let h = `<div style="flex:1; min-width:0; padding:0 4px;">
+    <div style="text-align:center; background:linear-gradient(135deg, rgba(255,255,255,.07), rgba(255,255,255,.02)); border:1px solid ${color}; border-radius:12px; padding:9px 4px; margin-bottom:10px;">
+      <div style="color:${color}; font-weight:900; font-size:${FS_DESGLOSE + 4}px;">${persona}</div>
+      <div style="color:#FFD60A; font-weight:900; font-size:${FS_DESGLOSE + 2}px; margin-top:2px;">${fmt.format(total)}</div>
+      <div style="color:#aaa; font-size:${FS_DESGLOSE}px; margin-top:2px;">${lista.length} ${lista.length === 1 ? 'movimiento' : 'movimientos'}</div>
+    </div>`;
+  if (!lista.length) h += `<div style="text-align:center; font-size:${FS_DESGLOSE}px; color:#888; margin-top:16px;">✨ Sin gastos</div>`;
+  else h += desgResumenConceptos(lista, true)
+    + `<div style="font-size:${FS_DESGLOSE + 1}px; font-weight:900; color:#00B8FF; margin:10px 0 8px;">🧾 MOVIMIENTOS</div>`
+    + lista.map(m => desgTarjetaMov(m, true)).join('');
+  return h + `</div>`;
 };
 const listaDiv = document.getElementById('lista-desglose');
-listaDiv.innerHTML = `<div style="display: flex; width: 100%; margin: 0 -5px;">${crearColumna(movsD, 'D')}${crearColumna(movsN, 'N')}</div>`;
-// Calculamos el pie para el modo conjunto
+listaDiv.innerHTML = `<div style="display:flex; width:100%; align-items:flex-start;">${columna(movsD, 'D', totalD)}<div style="flex:0 0 1px; align-self:stretch; background:rgba(255,255,255,.12); margin:0 2px;"></div>${columna(movsN, 'N', totalN)}</div>`;
 const diferencia = Math.abs(totalD - totalN) / 2;
 let textoPie = "";
 if (totalD === 0 && totalN === 0) textoPie = "Nada que ajustar";
@@ -14286,7 +14338,7 @@ else if (totalD > totalN) textoPie = `N debe: <span style="color:var(--theme-d, 
 else if (totalN > totalD) textoPie = `D debe: <span style="color:var(--theme-n, #FF453A); font-size:20px;">${fmt.format(diferencia)}</span>`;
 else textoPie = `<span style="color:var(--c-success, #39FF14)">Cuentas saldadas ✨</span>`;
 document.getElementById('total-desglose').innerHTML = textoPie;
-document.getElementById('titulo-desglose').innerHTML = `Balance Conjunto (DN)`;
+document.getElementById('titulo-desglose').innerHTML = `⚖️ Balance conjunto (DN)`;
 abrirModalDesglose();
 };
 function abrirModalDesglose() {
@@ -14299,7 +14351,6 @@ modalContenido.style.transform = 'scale(1)';
 }, 10);
 }
 window.cerrarDesgloseCuentas = function() {
-    // [F6-D] Guard clauses: si los nodos del modal no existen, salir.
     const modal = document.getElementById('modal-desglose-cuentas');
     const modalContenido = document.getElementById('modal-desglose-contenido');
     if (!modal && !modalContenido) return;
@@ -17061,6 +17112,9 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 <p>Fíjate en la cajita de aquí arriba, aiDANaI: es el <strong>buscador de la ayuda</strong>. Escribe una palabra —«réplica», «huella», «cartera», sin preocuparte por las tildes— y te llevo directa al primer tema que habla de eso, con tu palabra pintada de amarillo. Para volver a ver la ayuda entera, toca la ✕ roja grande junto al buscador. Debajo tienes el <strong>índice</strong> con botones para saltar a cada tema, y un botón verde para <strong>compartir esta ayuda por WhatsApp</strong>. Así no tienes que leértela entera cada vez.</p>
 <blockquote>🧪 Tu frase mágica, aiDANaI: «En pruebas guardo en la réplica y el original no se toca». Si ves la pastilla amarilla «🧪 PRUEBA · réplica», estás en el laboratorio.</blockquote>
 
+<h2 class="cta-help-seccion">✨ Novedades de la 26.4: el desglose, mucho más vistoso</h2>
+<p>aiDANaI, en <strong>⚖️ CUENTAS CLARAS</strong>, al tocar <strong>D HA PAGADO</strong> o <strong>N HA PAGADO</strong>, el desglose ahora se ve de un vistazo: arriba, cuánto ha aportado cada uno ese mes, con sus movimientos, lo pagado y los reembolsos; después el <strong>📊 resumen por conceptos</strong>, ordenado de mayor a menor, con una barrita de colores, el total en euros, cuántos movimientos son y qué parte del mes es cada concepto; y debajo, los <strong>🧾 movimientos</strong> en tarjetitas de colores: rojo lo pagado, verde los reembolsos, con su fecha y su cuenta. En el <strong>balance conjunto</strong> verás lo mismo de D y de N, lado a lado. Es solo presentación: los totales cuadran igual que antes y aquí se prueba en la réplica 🧪, el original no se toca. La versión es la <strong>26.4</strong>, en pequeño abajo a la derecha en Ajustes.</p>
+
 <h2 class="cta-help-seccion">✨ Novedades de esta 26.3: una sola ayuda, dentro de pantalla</h2>
 <p>Norma, la actualización de datos ya no molesta con mensajes: nada de «sincronizando…», «guardado» ni «datos actualizados» flotando por la pantalla. Si todo va bien, solo verás la <strong>pastilla con la hora en verde ✓</strong>. Mientras trabaja, la pastilla dirá <strong>«Actualizando…»</strong> en naranja, y si estás con la copia del móvil o hay algo pendiente, se pondrá amarilla con su hora o con «Pendiente». Solo saldrá un mensaje si hace falta que hagas algo: un error, un conflicto o volver a conectar la sesión. La versión es la <strong>26.2</strong>, en pequeño abajo a la derecha en Ajustes.</p>
 
@@ -17251,7 +17305,7 @@ mark.cta-help-hit{background:#FFD60A;color:#000;border-radius:4px;padding:0 2px}
 
 <h2 class="cta-help-seccion">⚖️ Cuentas claras: quién debe a quién</h2>
 <p>En <strong>Inicio</strong> tienes la tarjeta <strong>⚖️ CUENTAS CLARAS</strong>, el ajuste de gastos comunes entre D y N. Elige el mes con el selector y verás cuánto ha pagado cada uno de lo común, y el resultado: quién debe a quién, o «Nadie debe nada».</p>
-<p>Si tocas <strong>D HA PAGADO</strong> o <strong>N HA PAGADO</strong> ves el desglose de ese mes, movimiento a movimiento, y tocando el resultado ves el balance conjunto. Es solo para mirar. Y recuerda que el botoncito <strong>DN / D / N</strong> de arriba cambia de quién ves los números en toda la aplicación: para el día a día, déjalo en <strong>DN</strong>.</p>
+<p>Si tocas <strong>D HA PAGADO</strong> o <strong>N HA PAGADO</strong> ves el desglose de ese mes bien vistoso: arriba cuánto ha aportado cada uno, después el <strong>📊 resumen por conceptos</strong> con barritas de colores de mayor a menor, y debajo los <strong>🧾 movimientos</strong> en tarjetitas, rojo lo pagado y verde los reembolsos, con fecha y cuenta. Tocando el resultado ves el balance conjunto, con lo de D y lo de N lado a lado. Es solo para mirar. Y recuerda que el botoncito <strong>DN / D / N</strong> de arriba cambia de quién ves los números en toda la aplicación: para el día a día, déjalo en <strong>DN</strong>.</p>
 
 <h2 class="cta-help-seccion">📶 Sin conexión y la copia del móvil</h2>
 <p>Sin internet no hay dramas, aiDANaI. Esta copia guarda también su <strong>copia cifrada en el móvil</strong> —cifrada quiere decir cerrada con llave, con tu PIN—, separada de la de Cuentas, así que sin conexión abre con los datos de la réplica y puedes mirar y apuntar igual.</p>
